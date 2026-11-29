@@ -15,6 +15,7 @@ mod placement_surface;
 pub mod liens;
 mod materiaux;
 mod modenatures;
+mod murs;
 mod styles;
 pub mod textures_gabarit;
 mod navigateur;
@@ -121,6 +122,7 @@ pub fn depuis_natif_verifie(projet: &Projet, path: &Path) -> Result<Scene, Strin
     let mut couches_coupe = Vec::new();
     // bandes en mètres dans le repère du fichier (dalles, ossatures), ramenées à la scène
     let mut bandes_dalles: Vec<(u64, Vec<CoucheCoupe>)> = Vec::new();
+    let mut bandes_ossatures = Vec::new();
     let mut geoms = Vec::new();
     // composants à géométrie de rendu végétale (surfaces lissées)
     let mut vegetaux: Vec<noyau::Id> = Vec::new();
@@ -158,83 +160,8 @@ pub fn depuis_natif_verifie(projet: &Projet, path: &Path) -> Result<Scene, Strin
         if let [c] = type_mur.couches.as_slice() && c.fonction == modele::FonctionCouche::LameAir {
             continue;
         }
-        // matériau d'un mur monocouche (couche d'assemblage) : couleur et motif de coupe
-        let materiau = match type_mur.couches.as_slice() {
-            [c] => projet.materiau_resolu(c.materiau.as_deref(), Cat::Murs),
-            _ => None,
-        };
-        let couleur = materiau.as_ref().map_or([0.72, 0.72, 0.69, 1.0], |x| {
-            let [r, g, b] = x.couleur.map(|c| c as f32 / 255.0);
-            [r, g, b, 1.0]
-        });
-        let couleur = opacite(materiau.as_ref(), couleur);
-        let neutre = Vec4::new(0.0, 0.0, 0.0, 1.0);
-        if let Some(x) = &materiau {
-            let mut bandes = coupe_materiau(projet, x, vec![neutre, neutre], projet.trait_coupe(type_mur.couches.first(), Cat::Murs));
-            match m.axe {
-                modele::Axe::Arc { centre, .. } => {
-                    for bande in &mut bandes { bande.centre_isolation = Some([centre[0] * 0.001, centre[1] * 0.001]); }
-                }
-                // mur droit : axe et épaisseur de la couche, pour la ligne d'isolant en plan
-                modele::Axe::Droit { debut, fin } => {
-                    let axe = ([debut[0] * 0.001, debut[1] * 0.001], [fin[0] * 0.001, fin[1] * 0.001]);
-                    for bande in &mut bandes { bande.axe_isolation = Some(([axe.0, axe.1], type_mur.epaisseur() * 0.001)); }
-                }
-            }
-            // ossature : la couche découpée en membrures et travées de remplissage
-            let cases = modele::murs::ossature::bandes_mur(projet, m);
-            if let (Some(o), false) = (modele::murs::ossature::ossature_mur(projet, m), cases.is_empty()) {
-                let membrure = projet.materiau(o.materiau()).cloned().unwrap_or_else(|| projet.materiau_par_defaut(o.materiau()));
-                // membrures à la plume de la couche, remplissage à une plume plus fine
-                let trait_mm = bandes[0].trait_mm;
-                let trait_remplissage = projet.epaisseurs_plumes()[(o.plume_remplissage() - 1) as usize];
-                let decoupees = cases.iter().flat_map(|case| {
-                    let plans: Vec<Vec4> = case.plans.iter().map(|q| Vec4::new(q[0] as f32, q[1] as f32, q[2] as f32, (q[3] * 0.001) as f32)).collect();
-                    if case.membrure { coupe_materiau(projet, &membrure, plans, trait_mm) } else { bandes.iter().cloned().map(|mut b| { b.plans = plans.clone(); b.trait_mm = trait_remplissage; b }).collect() }
-                }).collect();
-                bandes_dalles.push((id, decoupees));
-                // 3D : les surfaces du solide réparties entre remplissage et membrures
-                let (remplissage, membrures) = modele::murs::ossature::repartir(&solide, &cases);
-                if !membrures.is_empty() && !remplissage.is_empty() {
-                    let [r, g, b] = membrure.couleur.map(|c| c as f32 / 255.0);
-                    let couleur_membrure = opacite(Some(&membrure), [r, g, b, 1.0]);
-                    let en_m = |t: Vec<[glam::DVec3; 3]>| t.into_iter().map(|t| t.map(|v| v * 0.001)).collect();
-                    materiaux_parts.push(vec![Some(x.nom.clone()), Some(membrure.nom.clone())]);
-                    geoms.push(ProductGeom { visibilite: Vec::new(),
-                        id,
-                        parts: vec![Part { color: couleur, tris: en_m(remplissage) }, Part { color: couleur_membrure, tris: en_m(membrures) }],
-                        lignes: Vec::new(),
-                        rendu: vec![Some(rendu_materiau(x, couleur, &mut table_apparences)), Some(rendu_materiau(&membrure, couleur_membrure, &mut table_apparences))],
-                        motifs: vec![motif_surface(projet, x, &mut table_motifs), motif_surface(projet, &membrure, &mut table_motifs)],
-                    });
-                    continue;
-                }
-            } else {
-                couches_coupe.push((id, bandes));
-            }
-        } else if type_mur.couches.len() == 1 {
-            // mur sans matériau : poché et hachures par défaut, mais en bande de coupe, pour
-            // que les jonctions entre murs identiques se lisent sans trait
-            couches_coupe.push((id, vec![CoucheCoupe {
-                plans: vec![neutre, neutre],
-                couleur: [184, 184, 176, 255],
-                fond: [255, 255, 255, 255],
-                motif_fond: None,
-                motif: None,
-                couleur_motif: [70, 70, 70, 255],
-                hachure_defaut: true,
-                isolation: false,
-                centre_isolation: None,
-                axe_isolation: None,
-                trait_mm: projet.trait_coupe(type_mur.couches.first(), Cat::Murs),
-            }]));
-        }
-        let tris = solide.into_iter().map(|t| t.map(|v| v * 0.001)).collect();
-        materiaux_parts.push(vec![Some(materiau.as_ref().map_or_else(
-            || format!("\0type-mur:{}", m.type_mur),
-            |materiau| materiau.nom.clone(),
-        ))]);
-        geoms.push(ProductGeom { visibilite: Vec::new(), id, parts: vec![Part { color: couleur, tris }], lignes: Vec::new(), rendu: vec![materiau.as_ref().map(|m| rendu_materiau(m, couleur, &mut table_apparences))], motifs: vec![materiau.as_ref().and_then(|m| motif_surface(projet, m, &mut table_motifs))] });
+        let mut tables = Tables { couches_coupe: &mut couches_coupe, materiaux_parts: &mut materiaux_parts, apparences: &mut table_apparences, motifs: &mut table_motifs };
+        geoms.push(murs::geometrie(projet, m, type_mur, solide, &mut tables, &mut bandes_ossatures));
     }
     chrono("scène : mise en objets des murs", &mut t_etape);
     // dalles : un prisme par couche, du dessus (niveau + décalage) vers le bas
@@ -556,13 +483,15 @@ pub fn depuis_natif_verifie(projet: &Projet, path: &Path) -> Result<Scene, Strin
         .collect();
     // plans des bandes ramenés au repère de la scène (origine retirée)
     let o = scene.origin;
-    for (id, mut bandes) in bandes_dalles {
-        for b in &mut bandes {
-            for pl in &mut b.plans {
-                pl.w += (pl.truncate().as_dvec3().dot(o)) as f32;
+    for (jeux, destination) in [(bandes_dalles, &mut scene.couches_coupe), (bandes_ossatures, &mut scene.couches_coupe_elevees)] {
+        for (id, mut bandes) in jeux {
+            for bande in &mut bandes {
+                for plan in &mut bande.plans {
+                    plan.w += (plan.truncate().as_dvec3().dot(o)) as f32;
+                }
             }
+            destination.insert(id, bandes);
         }
-        scene.couches_coupe.insert(id, bandes);
     }
     if scene.objects.is_empty() { scene.min = Vec3::splat(-5.0); scene.max = Vec3::splat(5.0); }
     scene.navigateur = Some(navigateur(projet));

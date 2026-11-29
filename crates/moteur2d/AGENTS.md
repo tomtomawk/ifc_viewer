@@ -22,7 +22,7 @@ Dépendances internes autorisées : `noyau`, `modele`, `scene`, `maillage` (`com
 
 Les points d'entrée sont ré-exportés à la racine (`moteur2d::coupe`, `moteur2d::svg_feuille`…) ; `dao` est un module public (`moteur2d::dao::Trace`). Tests dans le même fichier ou dans `tests.rs` (tests de `lib.rs`, `coupe.rs`, `vue.rs`). Un test qui a besoin d'`echanges` (ex. `depuis_ifc`) va dans la crate concernée, pas ici. Fichiers de 600 lignes au plus pour tout nouveau découpage ; `dao.rs` (795 lignes) ne doit pas grandir.
 
-`coupe`, `vu`, `sommets_boite` et `aretes_plage_haute` reçoivent l'`Affichage` de la vue (niveau de détail et type : éléments des familles montrés) ; `feuilles::affichage_vue` le tire d'une vue native.
+`coupe`, `vu`, `sommets_boite` et `aretes_plage_haute` reçoivent l'`Affichage` de la vue (niveau de détail et type : éléments des familles montrés, ossatures de murs détaillées en Élevé) ; `feuilles::affichage_vue` le tire d'une vue native.
 
 ## Quand modifier ici
 

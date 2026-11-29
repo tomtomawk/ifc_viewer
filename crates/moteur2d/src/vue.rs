@@ -71,16 +71,16 @@ pub fn sommets_boite(scene: &Scene, visible: &[bool], affichage: Affichage, a: V
                 let couleur_couche = match &p.forme {
                     Forme::Triangles(t) => t.first().and_then(|t| {
                         let centre = (t[0]+t[1]+t[2])/3.0;
-                        scene.couches_coupe.get(&p.element?).and_then(|couches| couches.iter().find(|c| c.plans.iter().all(|p| p.truncate().as_dvec3().dot(centre)+p.w as f64 >= -1e-7))).map(|c| c.couleur)
+                        scene.couches_de_coupe(p.element?, affichage.detail).and_then(|couches| couches.iter().find(|c| c.plans.iter().all(|p| p.truncate().as_dvec3().dot(centre)+p.w as f64 >= -1e-7))).map(|c| c.couleur)
                     }),
                     _ => None,
                 };
                 if let Some(couleur) = couleur_couche { p.style.couleur = couleur; }
                 else {
                 if let Some(ob) = scene.objects.get(objet as usize) {
-                    let r = if ob.opaque.count > 0 { ob.opaque } else { ob.transparent };
-                    if let Some(v) = scene.vertices.get(r.start as usize).filter(|_| r.count > 0) {
-                        let couleur = scene.couleurs_rendu.get(r.start as usize).filter(|c| rendu && c[3] > 0).copied().unwrap_or(v.color);
+                    let indices = [ob.opaque, ob.transparent].into_iter().flat_map(|r| r.start..r.start + r.count);
+                    if let Some(k) = indices.map(|i| i as usize).find(|&k| scene.montre(k, affichage)) {
+                        let couleur = scene.couleurs_rendu.get(k).filter(|c| rendu && c[3] > 0).copied().unwrap_or(scene.vertices[k].color);
                         p.style.couleur = [couleur[0], couleur[1], couleur[2], 255];
                     }
                 }

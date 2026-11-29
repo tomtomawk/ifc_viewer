@@ -88,7 +88,7 @@ pub fn coupe_avec_cache(scene: &Scene, visible: &[bool], affichage: Affichage, p
                 return None;
             }
             // objet inchangé depuis la coupe précédente (même plan) : primitives reprises
-            let e = empreinte_objet(scene, i);
+            let e = empreinte_objet(scene, i, affichage);
             if let Some((h, p)) = objets.get(&ob.id) && *h == e {
                 return Some((ob.id, e, p.clone()));
             }
@@ -102,7 +102,7 @@ pub fn coupe_avec_cache(scene: &Scene, visible: &[bool], affichage: Affichage, p
     cache.objets = resultats.into_iter().map(|(id, e, p)| (id, (e, p))).collect();
     cache.recoupes = recoupes.into_inner();
     noyau::chrono::chrono_lent("coupe : copie des primitives", &mut t);
-    let r = fusionner_materiaux(scene, prims);
+    let r = fusionner_materiaux(scene, affichage, prims);
     noyau::chrono::chrono_lent("coupe : fusion des matériaux", &mut t);
     r
 }
@@ -125,9 +125,9 @@ fn coupe_objet(scene: &Scene, i: usize, affichage: Affichage, n: DVec3, d: f64, 
     }
     // sans bandes de matériau : chaque solide de l'élément (pièces d'une menuiserie)
     // est sectionné à part, sinon leurs contours jointifs se chaînent mal
-    if !scene.couches_coupe.contains_key(&ob.id) {
+    let Some(couches) = scene.couches_de_coupe(ob.id, affichage.detail) else {
         return coupe_par_solides(scene, ob, affichage, n, d, o, e1, e2, poche, fond, hachure, motif, echelle);
-    }
+    };
     let mut segs = Vec::new();
     for r in [ob.opaque, ob.transparent] {
         for t in scene.primitives_montrees(r, 3, affichage) {
@@ -143,8 +143,7 @@ fn coupe_objet(scene: &Scene, i: usize, affichage: Affichage, n: DVec3, d: f64, 
     let (boucles, ouvertes) = chainer(&segs);
     let en_3d = |p: [f64; 2]| o + e1 * p[0] + e2 * p[1];
     let primitive = |forme, couleur, epaisseur, role| Primitive { forme, style: Style { couleur, epaisseur }, role, element: Some(ob.id) };
-    if !boucles.is_empty()
-        && let Some(couches) = scene.couches_coupe.get(&ob.id) {
+    if !boucles.is_empty() {
             let surface = primitive(Forme::Surface(boucles.iter().map(|b| b.iter().map(|p| en_3d(*p)).collect()).collect()), fond, 0.0, Role::Poche);
             let triangles = surface.mailler(n, echelle).triangles;
             let mut detail = Vec::new();
@@ -346,13 +345,12 @@ fn coupe_par_solides(scene: &Scene, ob: &scene::SceneObject, affichage: Affichag
 /// Nettoyage des jonctions comme Revit : un trait de coupe commun à deux éléments du
 /// même matériau (deux couches identiques raccordées en onglet) est retiré, les deux
 /// régions se lisent d'un seul tenant.
-fn fusionner_materiaux(scene: &Scene, mut prims: Vec<Primitive>) -> Vec<Primitive> {
+fn fusionner_materiaux(scene: &Scene, affichage: Affichage, mut prims: Vec<Primitive>) -> Vec<Primitive> {
     use std::collections::HashMap;
     let mut t_fusion = web_time::Instant::now();
     // matériau d'un élément : sa bande de coupe unique (couches des murs natifs)
     let materiau = |id: Option<noyau::Id>| -> Option<([u8; 4], String)> {
-        let c = scene.couches_coupe.get(&id?)?;
-        let [b] = c.as_slice() else { return None };
+        let [b] = scene.couches_de_coupe(id?, affichage.detail)? else { return None };
         Some((b.couleur, b.motif.as_ref().map_or_else(String::new, |m| m.nom.clone())))
     };
     // traits de coupe rangés par droite porteuse : (primitive, rang, t0, t1, élément).
@@ -518,7 +516,7 @@ impl Empreinte {
 /// Empreinte de ce qui décide de la coupe de l'objet `i` : identifiant, classe, sommets
 /// (positions, normales, couleurs, couleurs de rendu, masques ; pas l'indice d'objet, qui
 /// change quand on en ajoute un), bandes de matériau.
-fn empreinte_objet(scene: &Scene, i: usize) -> u64 {
+fn empreinte_objet(scene: &Scene, i: usize, affichage: Affichage) -> u64 {
     let ob = &scene.objects[i];
     let mut h = Empreinte::default();
     h.mot(ob.id);
@@ -534,7 +532,7 @@ fn empreinte_objet(scene: &Scene, i: usize) -> u64 {
         }
     }
     if let Some(t) = scene.traits_coupe.get(&ob.id) { h.mot(t.epaisseur.to_bits()); }
-    if let Some(couches) = scene.couches_coupe.get(&ob.id) {
+    if let Some(couches) = scene.couches_de_coupe(ob.id, affichage.detail) {
         for c in couches {
             for p in &c.plans { for x in p.to_array() { h.mot(x.to_bits() as u64); } }
             h.mot(u32::from_le_bytes(c.couleur) as u64);

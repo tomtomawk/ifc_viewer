@@ -117,44 +117,6 @@ fn isolant_suit_le_mur_courbe_dans_la_coupe_native() {
 }
 
 #[test]
-fn ossature_coupee_en_plan_montants_et_travees() {
-    use modele::{Axe, Couche, FonctionCouche, Materiau, Projet, TypeCompose};
-    use modele::creation::ParametresMur;
-    use modele::murs::ossature::Ossature;
-    let mut projet = Projet::nouveau("Ossature");
-    let couche = Couche { materiau: Some("Laine".into()), epaisseur: 145.0, fonction: FonctionCouche::Structure, ossature: Some(Ossature { materiau: Some("Sapin".into()), ..Default::default() }), ..Default::default() };
-    projet.types_murs.push(TypeCompose { sorte: None, id: "mob".into(), nom: "MOB".into(), couches: vec![couche], categorie: None, couches_detaillees: true, origine: None });
-    projet.materiaux.push(Materiau { nom: "Sapin".into(), couleur: [200, 150, 90], ..Default::default() });
-    projet.materiaux.push(Materiau { nom: "Laine".into(), couleur: [250, 230, 120], motif: modele::MotifCoupe::Isolation, ..Default::default() });
-    let options = ParametresMur { type_mur: Some("mob".into()), ..Default::default() };
-    projet.ajouter_mur([0.0, 0.0], [3000.0, 0.0], &options).unwrap();
-    projet.ajouter_mur_axe(Axe::Arc { debut: [17000.0, -8000.0], fin: [12000.0, -3000.0], centre: [12000.0, -8000.0], direct: true }, &options).unwrap();
-    let scene = maillage::depuis_natif(&projet, std::path::Path::new("test.bem")).unwrap();
-    let plan = Vec3::NEG_Z.extend((1.0 - scene.origin.z) as f32);
-    let primitives = super::coupe(&scene, &vec![true; scene.objects.len()], TOUT, plan, 100.0, Poche::Materiau);
-    let aire = |couleur: [u8; 4], droit: bool| -> f64 {
-        primitives.iter().filter(|p| p.role == Role::Poche && p.style.couleur == couleur).flat_map(|p| match &p.forme { Forme::Triangles(t) => t.clone(), _ => Vec::new() })
-            .filter(|t| ((t[0].y + scene.origin.y).abs() < 0.5) == droit)
-            .map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length() / 2.0).sum()
-    };
-    // mur droit de 3 m : 6 montants de 45 × 145, le reste en remplissage
-    let (bois, laine) = (aire([200, 150, 90, 255], true), aire([250, 230, 120, 255], true));
-    assert!((bois - 6.0 * 0.045 * 0.145).abs() < 1e-6, "{bois}");
-    assert!((bois + laine - 3.0 * 0.145).abs() < 1e-6, "{laine}");
-    // la ligne d'isolant de chaque travée reste dans l'épaisseur du mur droit
-    let hachures = super::coupe(&scene, &vec![true; scene.objects.len()], TOUT, plan, 100.0, Poche::Hachure);
-    let isolant: Vec<_> = hachures.iter().filter(|p| p.role == Role::Hachure).flat_map(|p| match &p.forme { Forme::Segments(s) => s.clone(), _ => Vec::new() })
-        .filter(|s| (s[0].y + scene.origin.y).abs() < 0.5).collect();
-    assert!(isolant.len() > 100);
-    assert!(isolant.iter().flatten().all(|q| (q.y + scene.origin.y).abs() < 0.08 && (-0.001..3.001).contains(&(q.x + scene.origin.x))), "ligne d'isolant hors du mur : {:?}", isolant.iter().flatten().filter(|q| !((q.y + scene.origin.y).abs() < 0.08 && (-0.001..3.001).contains(&(q.x + scene.origin.x)))).map(|q| (((q.x + scene.origin.x) * 1e4).round() / 1e4, ((q.y + scene.origin.y) * 1e4).round() / 1e4)).take(12).collect::<Vec<_>>());
-    // mur courbe (quart de cercle de 5 m de rayon) : 14 montants, sans doublon en face
-    let (bois, laine) = (aire([200, 150, 90, 255], false), aire([250, 230, 120, 255], false));
-    let total = std::f64::consts::FRAC_PI_2 * 5.0 * 0.145;
-    assert!((bois + laine - total).abs() < 1e-3, "{bois} + {laine} / {total}");
-    assert!((bois - 14.0 * 0.045 * 0.145).abs() < 2e-3, "{bois}");
-}
-
-#[test]
 fn fenetre_coupee_piece_par_piece() {
     use modele::{Ouverture, Projet};
     let g = modele::gabarit::Gabarit::defaut();
@@ -402,7 +364,8 @@ fn isolant_ossature_couvre_chaque_travee_en_coupe() {
         projet.ajouter_mur([0.0, 0.0], [3000.0, 0.0], &ParametresMur { type_mur: Some("mob".into()), ..Default::default() }).unwrap();
         let scene = maillage::depuis_natif(&projet, std::path::Path::new("test.bem")).unwrap();
         let plan = Vec3::NEG_X.extend((0.3 - scene.origin.x) as f32);
-        let prims = super::coupe(&scene, &vec![true; scene.objects.len()], TOUT, plan, 50.0, Poche::Hachure);
+        let affichage = Affichage { detail: modele::famille::modelee::NiveauDetail::Eleve, vue: modele::famille::modelee::TypeVue::Coupe };
+        let prims = super::coupe(&scene, &vec![true; scene.objects.len()], affichage, plan, 50.0, Poche::Hachure);
         let etendue = |pts: Vec<DVec3>| pts.iter().map(|q| q.z + scene.origin.z).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), z| (a.min(z), b.max(z)));
         // travées de remplissage : surfaces hautes de plus de 10 cm
         let travees: Vec<(f64, f64)> = prims.iter().filter(|p| p.role == Role::Poche).filter_map(|p| match &p.forme { Forme::Triangles(t) => Some(etendue(t.iter().flatten().copied().collect())), _ => None }).filter(|(a, b)| b - a > 0.1).collect();

@@ -160,6 +160,15 @@ impl ReperePartage {
 }
 
 impl Scene {
+    /// Bandes de matériaux utilisées pour couper cet objet au niveau de détail demandé.
+    pub fn couches_de_coupe(&self, id: Id, detail: modele::famille::modelee::NiveauDetail) -> Option<&[CoucheCoupe]> {
+        if detail == modele::famille::modelee::NiveauDetail::Eleve
+            && let Some(couches) = self.couches_coupe_elevees.get(&id) {
+            return Some(couches);
+        }
+        self.couches_coupe.get(&id).map(Vec::as_slice)
+    }
+
     /// Le sommet `k` est montré dans une vue d'affichage `a` (niveau de détail et type).
     pub fn montre(&self, k: usize, a: modele::famille::modelee::Affichage) -> bool {
         self.visibilite.get(k).is_none_or(|m| a.montre(*m))
@@ -300,6 +309,8 @@ pub struct Scene {
     pub partage: Option<ReperePartage>,
     /// Bandes de composition dont la position dans un mur droit est vérifiée.
     pub couches_coupe: IdMap<Vec<CoucheCoupe>>,
+    /// Bandes de coupe qui remplacent celles de la couche entière au détail élevé.
+    pub couches_coupe_elevees: IdMap<Vec<CoucheCoupe>>,
     /// Styles d'objets : contours coupés de l'objet ; épaisseur (0 : celle des bandes ou
     /// le trait fort) et tirets.
     pub traits_coupe: IdMap<TraitVu>,
@@ -491,7 +502,7 @@ mod tests {
         Scene {
             model, vertices, couleurs_rendu: Vec::new(), motifs_surface: Vec::new(), placements_surface: Vec::new(), definitions_surface: Vec::new(), visibilite: Vec::new(), table_motifs: Vec::new(), familles_motifs: Vec::new(), apparences: Vec::new(),
             objects, object_of: IdMap::default(), origin: DVec3::ZERO, min: Vec3::ZERO, max: Vec3::new(10., 10., 3.), triangles: 4, unsupported: Vec::new(),
-            load_ms: 0, file_name: String::new(), navigateur: None, partage: None, couches_coupe: IdMap::default(),
+            load_ms: 0, file_name: String::new(), navigateur: None, partage: None, couches_coupe: IdMap::default(), couches_coupe_elevees: IdMap::default(),
             traits_coupe: IdMap::default(), traits_vus: IdMap::default(),
         }
     }
