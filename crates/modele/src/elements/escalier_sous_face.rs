@@ -211,6 +211,7 @@ mod tests {
                 paillasse: 150.0,
                 sous_face: SousFace::Lissee,
                 balance,
+                usage: Default::default(),
             };
             let t = e.solide(&projet).unwrap();
             assert!(volume(&t) > 0.0);

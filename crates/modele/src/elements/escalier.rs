@@ -14,6 +14,7 @@
 //! vitré). Hébergé par un escalier, sa base suit la hauteur des marches.
 use crate::*;
 use glam::{DVec2, DVec3};
+use super::escalier_usage::UsageEscalier;
 
 pub type Tri = [DVec3; 3];
 
@@ -58,7 +59,8 @@ pub struct Escalier {
     pub decalage_haut: f64,
     /// Hauteur à franchir sans niveau d'arrivée (mm).
     pub hauteur: f64,
-    /// Ligne de foulée en plan (mm), du départ à l'arrivée.
+    /// Axe en plan (milieu de l'emmarchement, mm), du départ à l'arrivée ; la ligne de
+    /// foulée s'en déduit selon l'usage (`ligne_de_foulee`).
     pub trace: Vec<[f64; 2]>,
     /// Emmarchement (mm).
     pub largeur: f64,
@@ -72,6 +74,9 @@ pub struct Escalier {
     /// sur ce nombre de marches de part et d'autre du tournant ; None : paliers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub balance: Option<u8>,
+    /// Usage : position de la ligne de foulée et limites contrôlées.
+    #[serde(default, skip_serializing_if = "UsageEscalier::est_logement_prive")]
+    pub usage: UsageEscalier,
 }
 
 /// Remplissage d'un garde-corps.
@@ -125,14 +130,11 @@ pub struct CalculEscalier {
     /// Formule de Blondel : 2h + g (600 à 640 mm confortable).
     pub blondel: f64,
     pub paliers: usize,
-    /// Longueur des volées (sans paliers).
+    /// Longueur des volées (sans paliers), mesurée sur la ligne de foulée.
     pub volees: f64,
-}
-
-impl CalculEscalier {
-    pub fn confortable(&self) -> bool {
-        (600.0..=650.0).contains(&self.blondel) && self.h <= 200.0 && self.giron >= 220.0
-    }
+    /// Marches de la plus longue volée droite (0 : escalier balancé tournant).
+    pub marches_volee_max: usize,
+    pub usage: UsageEscalier,
 }
 
 fn pt(p: [f64; 2]) -> DVec2 {
@@ -200,9 +202,11 @@ impl Escalier {
         let h = hauteur / contremarches as f64;
         if self.balance.is_some() {
             // marches tournantes : pas de palier, giron constant sur toute la foulée
-            let volees: f64 = self.trace.windows(2).map(|w| pt(w[0]).distance(pt(w[1]))).sum();
+            let volees = self.longueur_foulee();
             let giron = volees / (contremarches - 1) as f64;
-            return Ok(CalculEscalier { base, hauteur, contremarches, h, giron, blondel: 2.0 * h + giron, paliers: 0, volees });
+            // tournant balancé : sans palier ; sans tournant : une volée droite
+            let marches_volee_max = if self.trace.len() > 2 { 0 } else { contremarches - 1 };
+            return Ok(CalculEscalier { base, hauteur, contremarches, h, giron, blondel: 2.0 * h + giron, paliers: 0, volees, marches_volee_max, usage: self.usage });
         }
         let paliers = self.trace.len() - 2;
         let volees = self.volees().iter().map(|(a, b)| a.distance(*b)).sum::<f64>();
@@ -214,7 +218,8 @@ impl Escalier {
             return Err("Volée trop courte : allonger la ligne de foulée ou réduire la largeur.".into());
         }
         let giron = volees / marches as f64;
-        Ok(CalculEscalier { base, hauteur, contremarches, h, giron, blondel: 2.0 * h + giron, paliers, volees })
+        let marches_volee_max = self.volees().iter().map(|(a, b)| (a.distance(*b) / giron).round() as usize).max().unwrap_or(0);
+        Ok(CalculEscalier { base, hauteur, contremarches, h, giron, blondel: 2.0 * h + giron, paliers, volees, marches_volee_max, usage: self.usage })
     }
 
     /// Volées en plan : segments de la ligne de foulée, raccourcis de la demi-largeur
@@ -299,14 +304,14 @@ impl Escalier {
     /// Marches balancées de part et d'autre des tournants, ligne de foulée, rives gauche et droite.
     fn foulee_et_rives(&self) -> Result<(usize, Vec<DVec2>, Vec<DVec2>, Vec<DVec2>), String> {
         let balance = self.balance.ok_or("L'escalier n'est pas balancé.")?;
-        let trace: Vec<DVec2> = self.trace.iter().map(|p| pt(*p)).collect();
+        let trace: Vec<DVec2> = self.ligne_de_foulee().into_iter().map(pt).collect();
         let rive = |s: f64| decaler_polyligne(&self.trace, s * self.largeur / 2.0).into_iter().map(pt).collect::<Vec<_>>();
         Ok((balance as usize, trace, rive(1.0), rive(-1.0)))
     }
 
     /// Marches tournantes balancées et profil de la foulée.
     fn marches_balancees(&self, c: &CalculEscalier) -> Result<MarchesEtProfil, String> {
-        let trace: Vec<DVec2> = self.trace.iter().map(|p| pt(*p)).collect();
+        let trace: Vec<DVec2> = self.ligne_de_foulee().into_iter().map(pt).collect();
         let Some(&arrivee) = trace.last() else { return Err("Escalier sans tracé.".into()) };
         let n = c.contremarches - 1;
         let contours = self.contours_balancees_avec_arrivees(c)?;
@@ -361,10 +366,11 @@ impl Escalier {
     pub fn altitude_en(&self, p: &Projet, q: DVec2) -> Result<f64, String> {
         let c = self.calcul(p)?;
         let (_, profil) = self.marches(&c)?;
+        let foulee = self.ligne_de_foulee();
         // abscisse curviligne de la projection sur la ligne de foulée
         let mut meilleur = (f64::INFINITY, 0.0);
         let mut s0 = 0.0;
-        for w in self.trace.windows(2) {
+        for w in foulee.windows(2) {
             let (a, b) = (pt(w[0]), pt(w[1]));
             let ab = b - a;
             let t = if ab.length_squared() > 0.0 { ((q - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
@@ -380,8 +386,8 @@ impl Escalier {
         let mut s1 = 0.0;
         let mut seg = 0;
         for (pp, z) in &profil {
-            while seg + 1 < self.trace.len() {
-                let (a, b) = (pt(self.trace[seg]), pt(self.trace[seg + 1]));
+            while seg + 1 < foulee.len() {
+                let (a, b) = (pt(foulee[seg]), pt(foulee[seg + 1]));
                 let ab = b - a;
                 let t = (*pp - a).dot(ab) / ab.length_squared().max(1e-12);
                 if t <= 1.0 + 1e-9 {
@@ -531,7 +537,7 @@ mod tests {
     }
 
     fn escalier(trace: Vec<[f64; 2]>) -> Escalier {
-        Escalier { id: "e".into(), nom: "Escalier".into(), niveau: "rdc".into(), niveau_haut: Some("r1".into()), decalage_bas: 0.0, decalage_haut: 0.0, hauteur: 2800.0, trace, largeur: 1000.0, hauteur_marche: 175.0, paillasse: 150.0, sous_face: SousFace::Crantee, balance: None }
+        Escalier { id: "e".into(), nom: "Escalier".into(), niveau: "rdc".into(), niveau_haut: Some("r1".into()), decalage_bas: 0.0, decalage_haut: 0.0, hauteur: 2800.0, trace, largeur: 1000.0, hauteur_marche: 175.0, paillasse: 150.0, sous_face: SousFace::Crantee, balance: None, usage: Default::default() }
     }
 
     #[test]

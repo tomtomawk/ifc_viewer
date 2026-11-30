@@ -62,6 +62,8 @@ impl Application {
                 .definir_nombre_option(Outil::Escalier, 1, e.hauteur_marche);
             self.ruban_edition
                 .definir_texte_option(Outil::Escalier, 2, "Aucun");
+            self.ruban_edition
+                .definir_texte_option(Outil::Escalier, 3, e.usage.nom());
             self.ruban_edition.activer_outil(Outil::Escalier);
         } else if let Some(g) = p.garde_corps.iter().find(|g| &g.id == id) {
             self.ruban_edition.type_garde_corps = g.type_garde_corps.clone();
@@ -277,6 +279,7 @@ mod tests {
             paillasse: 200.0,
             sous_face: modele::elements::escalier::SousFace::Lissee,
             balance: None,
+            usage: modele::elements::escalier_usage::UsageEscalier::Erp,
         };
         projet.escaliers.push(source.clone());
         let (mut app, ctx) = app(projet, &source.id);
@@ -295,7 +298,7 @@ mod tests {
             (nouveau.largeur, nouveau.hauteur_marche, nouveau.paillasse),
             (source.largeur, source.hauteur_marche, source.paillasse)
         );
-        assert_eq!(nouveau.sous_face, source.sous_face);
+        assert_eq!((nouveau.sous_face, nouveau.usage), (source.sous_face, source.usage));
         assert_eq!(
             (nouveau.decalage_bas, nouveau.hauteur),
             (source.decalage_bas, source.hauteur)

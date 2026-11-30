@@ -231,7 +231,7 @@ mod tests {
         use crate::{Escalier, Niveau, Projet};
         let mut p = Projet::nouveau("E");
         p.niveaux = vec![Niveau { id: "rdc".into(), nom: "RDC".into(), altitude: 0.0, origine: None }, Niveau { id: "r1".into(), nom: "R+1".into(), altitude: 2800.0, origine: None }];
-        let e = Escalier { id: "e".into(), nom: "E".into(), niveau: "rdc".into(), niveau_haut: Some("r1".into()), decalage_bas: 0.0, decalage_haut: 0.0, hauteur: 2800.0, trace: vec![[0.0, 0.0], [3000.0, 0.0], [3000.0, 3000.0]], largeur: 1000.0, hauteur_marche: 175.0, paillasse: 150.0, sous_face: Default::default(), balance: Some(5) };
+        let e = Escalier { id: "e".into(), nom: "E".into(), niveau: "rdc".into(), niveau_haut: Some("r1".into()), decalage_bas: 0.0, decalage_haut: 0.0, hauteur: 2800.0, trace: vec![[0.0, 0.0], [3000.0, 0.0], [3000.0, 3000.0]], largeur: 1000.0, hauteur_marche: 175.0, paillasse: 150.0, sous_face: Default::default(), balance: Some(5), usage: Default::default() };
         let c = e.calcul(&p).unwrap();
         assert_eq!((c.contremarches, c.paliers), (16, 0));
         assert!((c.giron - 400.0).abs() < 1e-6);

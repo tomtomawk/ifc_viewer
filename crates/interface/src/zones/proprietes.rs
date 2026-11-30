@@ -305,6 +305,13 @@ impl Application {
                     }
                 });
                 ui.end_row();
+                ui.label("Usage");
+                egui::ComboBox::from_id_salt("proprietes_usage_escalier").selected_text(e.usage.nom()).show_ui(ui, |ui| {
+                    for u in modele::elements::escalier_usage::UsageEscalier::CHOIX {
+                        change |= ui.selectable_value(&mut e.usage, u, u.nom()).changed();
+                    }
+                }).response.on_hover_text("Ligne de foulée des escaliers balancés (0,50 m de la rive intérieure, 0,60 m en ERP) et limites contrôlées");
+                ui.end_row();
                 ui.label("Sous-face");
                 change |= crate::outils::modeliser::escalier::choix_sous_face_escalier(ui, "proprietes_sous_face", &mut e.sous_face);
                 ui.end_row();
@@ -320,7 +327,8 @@ impl Application {
                     let u = modele::unite::unite();
                     ui.label(format!("{} contremarches de {} · giron {} · {} palier(s)", c.contremarches, u.afficher(c.h), u.afficher(c.giron), c.paliers));
                     let texte = format!("Blondel 2h + g = {}", u.afficher(c.blondel));
-                    if c.confortable() { ui.label(texte); } else { ui.colored_label(Color32::from_rgb(200, 120, 20), format!("{texte} : hors confort (60 à 65 cm, h ≤ 20 cm, g ≥ 22 cm)")); }
+                    let ecarts = c.ecarts();
+                    if ecarts.is_empty() { ui.label(texte); } else { ui.colored_label(Color32::from_rgb(200, 120, 20), format!("{texte}\n{} : {}", c.usage.nom(), ecarts.join(" ; "))); }
                 }
                 Err(x) => { ui.colored_label(Color32::from_rgb(200, 40, 40), x); }
             }

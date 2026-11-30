@@ -4,6 +4,7 @@ pub(crate) mod murs_courbes;
 pub(crate) mod garde_corps;
 pub(crate) mod modenatures;
 pub(crate) mod escalier;
+pub(crate) mod escalier_apercu;
 pub(crate) mod poutres;
 pub(crate) mod types_section;
 pub(crate) mod liens;

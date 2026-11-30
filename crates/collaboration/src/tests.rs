@@ -1202,6 +1202,7 @@ fn creations_independantes_barres_escaliers_gardes_terrains_importes_et_types() 
                     paillasse: 150.0,
                     sous_face: Default::default(),
                     balance: None,
+                    usage: Default::default(),
                 }),
                 "garde_corps" => q.garde_corps.push(GardeCorps {
                     id,

@@ -579,7 +579,14 @@ d'ouverture libre est `libre` ; l'ancien nom `baie` n'est plus accepté.
   affiché (contremarches, giron, paliers, Blondel 2h + g, signalé hors confort :
   60 à 65 cm, h ≤ 20 cm, g ≥ 22 cm). Le plan représente les marches et les paliers.
   En mode **Marches balancées**, chaque sommet marque un tournant. Le tracé reste
-  libre jusqu'à Entrée ou clic droit. L'aperçu pose les marches tournantes au giron
+  libre jusqu'à Entrée ou clic droit. Le ruban choisit l'**usage** (Logement privé,
+  Partie commune, ERP), modifiable ensuite dans les propriétés : la ligne de foulée,
+  sur laquelle le giron est constant et la longueur verrouillée, passe à 0,50 m
+  (logement, partie commune) ou 0,60 m (ERP) de la rive intérieure de chaque
+  tournant, à mi-largeur si l'emmarchement est plus étroit que le double ; l'aperçu
+  la dessine en tirets. Limites signalées : hauteur de marche ≤ 18 cm et giron ≥ 24 cm
+  (logement privé), ≤ 17 et ≥ 28 (partie commune), ≤ 16 et ≥ 28 (ERP), Blondel 60 à
+  65 cm ; en ERP, volée droite de plus de 25 marches. L'aperçu pose les marches tournantes au giron
   visé le long de la foulée (celles qui tiennent sur le tracé déjà dessiné), compte
   les marches posées sur les marches à poser et la longueur restante, et signale un
   giron de rive inférieur à 100 mm.
