@@ -579,8 +579,9 @@ d'ouverture libre est `libre` ; l'ancien nom `baie` n'est plus accepté.
   affiché (contremarches, giron, paliers, Blondel 2h + g, signalé hors confort :
   60 à 65 cm, h ≤ 20 cm, g ≥ 22 cm). Le plan représente les marches et les paliers.
   En mode **Marches balancées**, chaque sommet marque un tournant. Le tracé reste
-  libre jusqu'à Entrée ou clic droit. Le ruban choisit l'**usage** (Logement privé,
-  Partie commune, ERP), modifiable ensuite dans les propriétés : la ligne de foulée,
+  libre jusqu'à Entrée ou clic droit. L'**usage** (Logement privé, Partie commune,
+  ERP) se choisit dans le volet Propriétés (Paramètres de l'escalier) ou la barre
+  d'options du tracé, puis dans les propriétés de l'escalier sélectionné : la ligne de foulée,
   sur laquelle le giron est constant et la longueur verrouillée, passe à 0,50 m
   (logement, partie commune) ou 0,60 m (ERP) de la rive intérieure de chaque
   tournant, à mi-largeur si l'emmarchement est plus étroit que le double ; l'aperçu
