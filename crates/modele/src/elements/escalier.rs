@@ -284,11 +284,24 @@ impl Escalier {
         Ok(self.contours_balancees_avec_arrivees(c)?.into_iter().map(|(contour, _)| contour).collect())
     }
 
+    /// Contours des marches balancées au giron `giron` imposé, posées depuis le départ
+    /// tant qu'elles tiennent sur le tracé (au plus `max`) : aperçu du tracé en cours.
+    pub fn contours_marches_balancees_au_giron(&self, giron: f64, max: usize) -> Result<Vec<Vec<DVec2>>, String> {
+        let (balance, trace, gauche, droite) = self.foulee_et_rives()?;
+        super::escalier_balance::marches_au_giron(&trace, &gauche, &droite, giron, max, balance)
+    }
+
     fn contours_balancees_avec_arrivees(&self, c: &CalculEscalier) -> Result<Vec<(Vec<DVec2>, usize)>, String> {
+        let (balance, trace, gauche, droite) = self.foulee_et_rives()?;
+        super::escalier_balance::marches_avec_arrivees(&trace, &gauche, &droite, c.contremarches.saturating_sub(1), balance)
+    }
+
+    /// Marches balancées de part et d'autre des tournants, ligne de foulée, rives gauche et droite.
+    fn foulee_et_rives(&self) -> Result<(usize, Vec<DVec2>, Vec<DVec2>, Vec<DVec2>), String> {
         let balance = self.balance.ok_or("L'escalier n'est pas balancé.")?;
         let trace: Vec<DVec2> = self.trace.iter().map(|p| pt(*p)).collect();
         let rive = |s: f64| decaler_polyligne(&self.trace, s * self.largeur / 2.0).into_iter().map(pt).collect::<Vec<_>>();
-        super::escalier_balance::marches_avec_arrivees(&trace, &rive(1.0), &rive(-1.0), c.contremarches.saturating_sub(1), balance as usize)
+        Ok((balance as usize, trace, rive(1.0), rive(-1.0)))
     }
 
     /// Marches tournantes balancées et profil de la foulée.

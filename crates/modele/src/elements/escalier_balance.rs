@@ -88,8 +88,24 @@ pub(super) fn marches_avec_arrivees(trace: &[DVec2], gauche: &[DVec2], droite: &
     if trace.len() < 2 || marches == 0 {
         return Err("Escalier balancé : ligne de foulée trop courte.".into());
     }
+    let giron = Ligne::new(trace.to_vec()).longueur() / marches as f64;
+    marches_au_pas(trace, gauche, droite, giron, marches, balance)
+}
+
+/// Marches balancées au giron `giron` imposé sur la ligne de foulée, posées depuis le
+/// départ : autant qu'il en tient sur le tracé, au plus `max`. Sert au tracé en cours,
+/// dont le giron ne doit pas suivre la longueur déjà dessinée.
+pub fn marches_au_giron(trace: &[DVec2], gauche: &[DVec2], droite: &[DVec2], giron: f64, max: usize, balance: usize) -> Result<Vec<Vec<DVec2>>, String> {
+    if trace.len() < 2 || giron <= 0.0 {
+        return Err("Escalier balancé : ligne de foulée trop courte.".into());
+    }
+    let nombre = ((Ligne::new(trace.to_vec()).longueur() + 1e-6) / giron).floor().max(0.0) as usize;
+    Ok(marches_au_pas(trace, gauche, droite, giron, nombre.min(max), balance)?
+        .into_iter().map(|(contour, _)| contour).collect())
+}
+
+fn marches_au_pas(trace: &[DVec2], gauche: &[DVec2], droite: &[DVec2], giron: f64, marches: usize, balance: usize) -> Result<Vec<(Vec<DVec2>, usize)>, String> {
     let (foulee, g, d) = (Ligne::new(trace.to_vec()), Ligne::new(gauche.to_vec()), Ligne::new(droite.to_vec()));
-    let giron = foulee.longueur() / marches as f64;
     let zone = balance as f64 * giron;
     let (fg, fd) = (correspondance(&foulee, &g, zone), correspondance(&foulee, &d, zone));
     let mut out = Vec::with_capacity(marches);
@@ -146,6 +162,56 @@ mod tests {
         assert!(avant.windows(2).skip(8).all(|w| w[1] <= w[0] + 1e-6), "décroissance avant le tournant : {interieurs:?}");
         assert!(apres.windows(2).take(3).all(|w| w[1] >= w[0] - 1e-6), "croissance après : {interieurs:?}");
         assert!(interieurs.iter().all(|x| *x >= GIRON_MIN_RIVE));
+    }
+
+    /// Le giron reste celui du tracé : chaque nez de marche, y compris dans les zones
+    /// de balancement, coupe la ligne de foulée à l'abscisse k × giron.
+    #[test]
+    fn giron_constant_sur_le_trace() {
+        let rives = |t: &[DVec2]| {
+            let t2: Vec<[f64; 2]> = t.iter().map(|p| [p.x, p.y]).collect();
+            let r = |e: f64| super::super::escalier::decaler_polyligne(&t2, e).into_iter().map(|p| DVec2::new(p[0], p[1])).collect::<Vec<_>>();
+            (r(500.0), r(-500.0))
+        };
+        let traces = [
+            quart_tournant().0,
+            vec![DVec2::ZERO, DVec2::new(3000.0, 0.0), DVec2::new(4500.0, 2000.0)],
+            vec![DVec2::ZERO, DVec2::new(3000.0, 0.0), DVec2::new(3000.0, 1600.0), DVec2::ZERO.with_y(1600.0)],
+            vec![DVec2::ZERO, DVec2::new(2000.0, 0.0), DVec2::new(2000.0, 3500.0)],
+        ];
+        for t in traces {
+            let (g, d) = rives(&t);
+            verifier_giron(&t, &g, &d, 24);
+        }
+    }
+
+    fn verifier_giron(t: &[DVec2], g: &[DVec2], d: &[DVec2], n: usize) {
+        let foulee = Ligne::new(t.to_vec());
+        let giron = foulee.longueur() / n as f64;
+        for (k, c) in marches(t, g, d, n, 4).unwrap_or_else(|e| panic!("{t:?} : {e}")).iter().enumerate() {
+            // nez de départ : coin de rive gauche (c[0]) et coin de rive droite (dernier)
+            let (a, b) = (c[0], *c.last().unwrap());
+            let attendu = foulee.point(k as f64 * giron);
+            let ecart = (attendu - a).perp_dot((b - a).normalize()).abs();
+            assert!(ecart < 1e-6, "{t:?} marche {} : nez à {ecart:.1} mm du point de foulée", k + 1);
+        }
+    }
+
+    /// Tracé en cours : le giron imposé ne dépend pas de la longueur dessinée ; seules
+    /// les marches qui tiennent sont posées, et leurs nez restent aux mêmes abscisses.
+    #[test]
+    fn giron_impose_au_trace_en_cours() {
+        let (t, g, d) = quart_tournant();
+        let foulee = Ligne::new(t.clone());
+        // 6000 mm de foulée, giron 280 : 21 marches tiennent, plafonnées à 15
+        assert_eq!(marches_au_giron(&t, &g, &d, 280.0, 30, 5).unwrap().len(), 21);
+        let m = marches_au_giron(&t, &g, &d, 280.0, 15, 5).unwrap();
+        assert_eq!(m.len(), 15);
+        for (k, c) in m.iter().enumerate() {
+            let (a, b) = (c[0], *c.last().unwrap());
+            let ecart = (foulee.point(k as f64 * 280.0) - a).perp_dot((b - a).normalize()).abs();
+            assert!(ecart < 1e-6, "marche {} : {ecart:.1} mm", k + 1);
+        }
     }
 
     /// Trop peu de marches balancées autour d'un tournant serré : le giron intérieur

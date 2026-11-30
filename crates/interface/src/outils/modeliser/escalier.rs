@@ -458,8 +458,17 @@ impl Application {
     fn apercu_escalier_balance(&self, painter: &egui::Painter, rect: egui::Rect, brut: &[[f64; 2]]) {
         let (Some((projet, _)), Ok(escalier)) = (&self.natif, self.escalier_du_trace(brut)) else { return };
         let Ok(calcul) = escalier.calcul(projet) else { return };
-        let marches = escalier.contours_marches_balancees(&calcul);
-        let couleur = if marches.is_ok() { Color32::from_rgb(55, 130, 200) } else { Color32::from_rgb(200, 40, 40) };
+        // giron visé verrouillé : les marches se posent au pas du giron le long du tracé,
+        // elles ne s'étirent pas sur la longueur déjà dessinée
+        let (giron, total) = (self.giron_vise(), calcul.contremarches.saturating_sub(1));
+        let marches = escalier.contours_marches_balancees_au_giron(giron, total);
+        let posees = marches.as_ref().map_or(0, |m| m.len());
+        let complet = marches.is_ok() && posees == total && (calcul.volees - total as f64 * giron).abs() <= 1.0;
+        let couleur = match (&marches, complet) {
+            (Err(_), _) => Color32::from_rgb(200, 40, 40),
+            (Ok(_), true) => Color32::from_rgb(40, 150, 70),
+            (Ok(_), false) => Color32::from_rgb(55, 130, 200),
+        };
         let trait_marche = egui::Stroke::new(1.2, couleur);
         let projeter = |p| self.vers_ecran(rect, p);
         if let Ok(contours) = &marches {
@@ -469,21 +478,22 @@ impl Application {
                     painter.add(egui::Shape::closed_line(points, trait_marche));
                 }
             }
-        } else {
-            for d in [escalier.largeur / 2.0, -escalier.largeur / 2.0] {
-                let rive = modele::elements::escalier::decaler_polyligne(&escalier.trace, d)
-                    .into_iter().map(DVec2::from_array).filter_map(projeter).collect();
-                painter.add(egui::Shape::line(rive, trait_marche));
-            }
+        }
+        for d in [escalier.largeur / 2.0, -escalier.largeur / 2.0] {
+            let rive = modele::elements::escalier::decaler_polyligne(&escalier.trace, d)
+                .into_iter().map(DVec2::from_array).filter_map(projeter).collect();
+            painter.add(egui::Shape::line(rive, trait_marche));
         }
         if let Some(q) = brut.last().and_then(|&p| projeter(DVec2::from_array(p))) {
-            let giron = modele::unite::unite().afficher(calcul.giron);
-            let mut texte = format!("{} marches · Giron {giron} · Blondel {:.1} cm", calcul.contremarches - 1, calcul.blondel / 10.0);
+            let u = modele::unite::unite();
+            let mut texte = format!("{posees} / {total} marches · Giron {} · Blondel {:.1} cm", u.afficher(giron), (2.0 * calcul.h + giron) / 10.0);
             if let Err(erreur) = marches {
                 texte.push('\n');
                 texte.push_str(&erreur);
-            } else if !calcul.confortable() {
-                texte.push_str(" · hors confort");
+            } else if complet {
+                texte.push_str(" — complet");
+            } else {
+                texte.push_str(&format!(" · reste {}", u.afficher((total as f64 * giron - calcul.volees).max(0.0))));
             }
             let libelle = painter.layout(texte, egui::FontId::proportional(13.0), couleur, rect.width().min(340.0));
             let x = (q.x + 16.0).min(rect.right() - libelle.size().x).max(rect.left());
@@ -599,6 +609,12 @@ mod tests {
         let libre = app.point_escalier(&points[..2], DVec2::new(2400.0, 1000.0), true);
         assert!(libre.distance(DVec2::new(2400.0, 1000.0)) < 1e-6, "{libre:?}");
         assert!(!app.escalier_complet(&points));
+
+        // aperçu du tracé en cours : giron visé conservé, seules les marches qui tiennent
+        let partiel = app.escalier_du_trace(&[[0.0, 0.0], [2400.0, 0.0], [2400.0, 2000.0]]).unwrap();
+        let en_cours = partiel.contours_marches_balancees_au_giron(300.0, 15).unwrap();
+        assert_eq!(en_cours.len(), 14);
+        assert!(en_cours.iter().take(4).all(|m| (m[0].distance(m[1]) - 300.0).abs() < 1e-6), "{en_cours:?}");
 
         let mut trace = Trace::new(OutilDessin::Polyligne);
         trace.points = vec![points[0], virage, DVec2::new(2400.0, 200.0)];
