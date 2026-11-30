@@ -15,7 +15,8 @@ impl Application {
         let ids = self.selection_bim();
         let Some((p, _)) = &self.natif else { return };
         let escalier = (ids.len() == 1).then(|| p.escaliers.iter().find(|e| e.id == ids[0])).flatten().map(|e| e.id.clone());
-        let mut garde_corps: Option<Vec<usize>> = None;
+        use modele::elements::garde_corps_hote::CoteEscalier;
+        let mut garde_corps: Option<Vec<CoteEscalier>> = None;
         // couche d'assemblage : la sortir ou prendre l'assemblage ; mur indépendant : le
         // rattacher à un assemblage du même niveau
         let mur = (ids.len() == 1).then(|| p.murs.iter().find(|m| m.id == ids[0])).flatten().cloned();
@@ -33,8 +34,8 @@ impl Application {
         let contenu = |ui: &mut egui::Ui| {
             if selection_seule && escalier.is_some() {
                 ui.label("Garde-corps");
-                for (nom, cotes) in [("Deux côtés", vec![0, 1]), ("Gauche", vec![0]), ("Droite", vec![1])] {
-                    if ui.button(nom).on_hover_text("Garde-corps qui suivent les marches (gauche / droite du sens de montée), réglages de l'outil Garde-corps").clicked() {
+                for (nom, cotes) in [("Deux côtés", vec![CoteEscalier::Gauche, CoteEscalier::Droite]), ("Gauche", vec![CoteEscalier::Gauche]), ("Droite", vec![CoteEscalier::Droite])] {
+                    if ui.button(nom).on_hover_text("Garde-corps posés sur l'escalier (gauche / droite du sens de montée) : ils suivent ses marches et son tracé ; réglages de l'outil Garde-corps").clicked() {
                         garde_corps = Some(cotes);
                     }
                 }

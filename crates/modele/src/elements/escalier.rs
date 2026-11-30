@@ -112,9 +112,10 @@ pub struct GardeCorps {
     pub remplissage: Remplissage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_garde_corps: Option<String>,
-    /// Escalier hôte : la base suit ses marches.
+    /// Hôte (escalier, terrain, dalle, mur) : la base le suit ; sur un escalier, le
+    /// tracé aussi (`garde_corps_hote`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub escalier: Option<String>,
+    pub hote: Option<super::garde_corps_hote::HoteGardeCorps>,
 }
 
 /// Caractéristiques calculées d'un escalier.
@@ -407,11 +408,11 @@ impl Escalier {
         Ok(if x1 - x0 > 1e-9 { z0 + (z1 - z0) * (s - x0) / (x1 - x0) } else { z1 })
     }
 
-    /// Tracés des garde-corps des deux côtés (gauche puis droite du sens de montée),
-    /// à `retrait` du bord.
-    pub fn traces_garde_corps(&self, retrait: f64) -> [Vec<[f64; 2]>; 2] {
-        let decale = |s: f64| decaler_polyligne(&self.trace, s * (self.largeur / 2.0 - retrait));
-        [decale(1.0), decale(-1.0)]
+    /// Caractéristiques et marches : contour, altitude du dessus, palier.
+    pub(super) fn marches_calculees(&self, p: &Projet) -> Result<(CalculEscalier, Vec<(Vec<DVec2>, f64, bool)>), String> {
+        let c = self.calcul(p)?;
+        let (marches, _) = self.marches(&c)?;
+        Ok((c, marches.into_iter().map(|m| (m.contour, m.z, m.arrivee.is_none())).collect()))
     }
 }
 
@@ -438,14 +439,6 @@ pub fn decaler_polyligne(points: &[[f64; 2]], d: f64) -> Vec<[f64; 2]> {
 }
 
 impl GardeCorps {
-    /// Altitude de la base au droit d'un point (escalier hôte, sinon niveau et décalage).
-    pub(super) fn base(&self, p: &Projet, q: DVec2) -> Result<f64, String> {
-        match self.escalier.as_ref().and_then(|id| p.escaliers.iter().find(|e| &e.id == id)) {
-            Some(e) => e.altitude_en(p, q),
-            None => Ok(p.niveau(&self.niveau).ok_or("Niveau du garde-corps absent.")?.altitude + self.decalage),
-        }
-    }
-
     /// Solides : (vitrage, triangles) ; main courante, lisse basse, montants,
     /// remplissage.
     pub fn solides(&self, p: &Projet) -> Result<Vec<super::garde_corps::SolideGardeCorps>, String> {
@@ -460,6 +453,7 @@ impl GardeCorps {
             return Err("Garde-corps : hauteur non valide.".into());
         }
         let h = self.hauteur;
+        let base = self.altimetrie(p)?;
         // échantillons le long du tracé : sommets, tous les 250 mm (pente des marches)
         let mut ech: Vec<(DVec2, bool)> = Vec::new();
         for (i, w) in self.trace.windows(2).enumerate() {
@@ -472,7 +466,7 @@ impl GardeCorps {
                 ech.push((b, true));
             }
         }
-        let z: Vec<f64> = ech.iter().map(|(q, _)| self.base(p, *q)).collect::<Result<_, _>>()?;
+        let z: Vec<f64> = ech.iter().map(|(q, _)| base.z(*q)).collect::<Result<_, _>>()?;
         let point = |i: usize, dz: f64| ech[i].0.extend(z[i] + dz);
         let mut metal = Vec::new();
         let mut verre = Vec::new();
@@ -512,7 +506,7 @@ impl GardeCorps {
                 let n = ((a.distance(b) / 110.0).floor() as usize).max(1);
                 for k in 1..n {
                     let q = a.lerp(b, k as f64 / n as f64);
-                    let zb = self.base(p, q)?;
+                    let zb = base.z(q)?;
                     metal.extend(barre_3d(q.extend(zb + 140.0), q.extend(zb + h - 50.0), 20.0, 20.0));
                 }
             }
@@ -572,15 +566,16 @@ mod tests {
     fn garde_corps_sur_escalier_et_plat() {
         let mut p = projet();
         let e = escalier(vec![[0.0, 0.0], [4050.0, 0.0]]);
-        let [g, d] = e.traces_garde_corps(50.0);
+        use crate::elements::garde_corps_hote::{CoteEscalier, HoteGardeCorps};
+        let (g, d) = (e.trace_garde_corps(CoteEscalier::Gauche, 50.0), e.trace_garde_corps(CoteEscalier::Droite, 50.0));
         assert!((g[0][1] - 450.0).abs() < 1e-9 && (d[0][1] + 450.0).abs() < 1e-9);
         p.escaliers.push(e);
-        let gc = GardeCorps { id: "g".into(), nom: "GC".into(), niveau: "rdc".into(), decalage: 0.0, trace: g, hauteur: 1000.0, remplissage: Remplissage::Barreaudage, escalier: Some("e".into()), type_garde_corps: None };
+        let gc = GardeCorps { id: "g".into(), nom: "GC".into(), niveau: "rdc".into(), decalage: 0.0, trace: g, hauteur: 1000.0, remplissage: Remplissage::Barreaudage, hote: Some(HoteGardeCorps::Escalier { id: "e".into(), cote: CoteEscalier::Gauche, retrait: 50.0 }), type_garde_corps: None };
         let s = gc.solides(&p).unwrap();
         let zmax = s.iter().flat_map(|(_, _, t)| t.iter().flatten()).map(|v| v.z).fold(f64::MIN, f64::max);
         // la main courante monte avec l'escalier
         assert!(zmax > 2800.0 && zmax < 3900.0, "{zmax}");
-        let vitre = GardeCorps { escalier: None, remplissage: Remplissage::Vitre, ..gc.clone() };
+        let vitre = GardeCorps { hote: None, remplissage: Remplissage::Vitre, ..gc.clone() };
         let s = vitre.solides(&p).unwrap();
         assert!(s.iter().any(|(_, v, t)| *v && !t.is_empty()));
         assert!((vitre.longueur() - 4050.0).abs() < 1e-9);

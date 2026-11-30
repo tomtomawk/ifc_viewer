@@ -258,11 +258,17 @@ impl Transformation for Projet {
             }
             e.decalage_bas += dz;
         }
+        if let Some(g) = self.garde_corps.iter().find(|g| set.contains(&g.id) && crate::modifier::copier::hote_escalier_hors(g, set)) {
+            return Err(format!("« {} » suit son escalier : modifiez l'escalier.", g.nom));
+        }
         for g in self.garde_corps.iter_mut().filter(|g| set.contains(&g.id)) {
             for q in &mut g.trace {
                 *q = point(*q);
             }
-            g.decalage += dz;
+            // avec un hôte, la base le suit : le décalage reste celui au-dessus de l'hôte
+            if g.hote.is_none() {
+                g.decalage += dz;
+            }
         }
         for c in self.composants.iter_mut().filter(|c| set.contains(&c.id)) {
             c.position = point(c.position);

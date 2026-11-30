@@ -61,9 +61,7 @@ impl Application {
             self.ruban_edition
                 .definir_nombre_option(Outil::Escalier, 1, e.hauteur_marche);
             self.ruban_edition
-                .definir_texte_option(Outil::Escalier, 2, "Aucun");
-            self.ruban_edition
-                .definir_texte_option(Outil::Escalier, 3, e.usage.nom());
+                .definir_texte_option(Outil::Escalier, 2, e.usage.nom());
             self.ruban_edition.activer_outil(Outil::Escalier);
         } else if let Some(g) = p.garde_corps.iter().find(|g| &g.id == id) {
             self.ruban_edition.type_garde_corps = g.type_garde_corps.clone();

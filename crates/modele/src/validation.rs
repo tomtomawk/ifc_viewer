@@ -237,8 +237,14 @@ impl Projet {
             t.valider(self).map_err(|x| format!("{} : {x}", t.nom))?;
         }
         for g in &self.garde_corps {
-            if self.niveau(&g.niveau).is_none() || g.escalier.as_ref().is_some_and(|e| !self.escaliers.iter().any(|x| &x.id == e)) {
-                return Err(format!("{} : niveau ou escalier hôte absent.", g.nom));
+            if self.niveau(&g.niveau).is_none() {
+                return Err(format!("{} : niveau absent.", g.nom));
+            }
+            if let Some(h) = &g.hote && h.nom_dans(self).is_none() {
+                return Err(format!("{} : hôte {} « {} » absent (dalle : dalle, sol ou terre-plein).", g.nom, h.genre().to_lowercase(), h.id()));
+            }
+            if let Some(crate::elements::garde_corps_hote::HoteGardeCorps::Escalier { retrait, .. }) = &g.hote && !(retrait.is_finite() && *retrait >= 0.0) {
+                return Err(format!("{} : retrait non valide.", g.nom));
             }
             g.solides(self).map_err(|x| format!("{} : {x}", g.nom))?;
         }

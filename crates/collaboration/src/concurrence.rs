@@ -135,11 +135,11 @@ impl Transaction {
             }
             // Une ouverture ou un garde-corps hébergé réserve aussi son hôte.
             for v in c.avant.iter().chain(c.apres.iter()) {
-                for champ in ["mur", "assemblage", "escalier"] {
-                    if let Some(id) = v.get(champ).and_then(Value::as_str)
-                        && let Some(k) = cle_id(&nouveaux, id).or_else(|| cle_id(o, id)) {
-                            cles.insert(k);
-                        }
+                let hote = v.get("hote").and_then(|h| h.get("id"));
+                for id in ["mur", "assemblage"].into_iter().filter_map(|c| v.get(c)).chain(hote).filter_map(Value::as_str) {
+                    if let Some(k) = cle_id(&nouveaux, id).or_else(|| cle_id(o, id)) {
+                        cles.insert(k);
+                    }
                 }
             }
         }

@@ -664,7 +664,7 @@ impl Application {
         let (altitude, contours, annotation) = if let Some(d) = p.dalles.iter().find(|d| d.id == ids[0]) {
             (p.niveau(&d.niveau).map_or(0.0, |n| n.altitude) + d.decalage, d.contours.clone(), None)
         } else if let Some(g) = p.garde_corps.iter().find(|g| g.id == ids[0]) {
-            if g.escalier.is_some() { self.status = "Ce garde-corps suit son escalier : modifiez l'escalier.".into(); return; }
+            if matches!(g.hote, Some(modele::elements::garde_corps_hote::HoteGardeCorps::Escalier { .. })) { self.status = "Ce garde-corps suit son escalier : modifiez l'escalier.".into(); return; }
             element = Some(ElementTrace::GardeCorps);
             (p.niveau(&g.niveau).map_or(0.0, |n| n.altitude) + g.decalage, vec![g.trace.clone()], None)
         } else if let Some(l) = p.limites_propriete.iter().find(|l| l.id == ids[0]) {

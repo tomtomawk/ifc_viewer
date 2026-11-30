@@ -85,9 +85,9 @@ pub fn copier_selection(source: &Projet, ids: &[String]) -> Result<Projet, Strin
         }
     }
     for g in &mut fragment.garde_corps {
-        if g.escalier.as_ref().is_some_and(|e| !ids.contains(e)) {
-            // Un garde-corps hébergé n'a pas son propre tracé à transférer.
-            return Err("Sélectionnez aussi l’escalier qui porte le garde-corps.".into());
+        if let Some(h) = &g.hote && !ids.contains(h.id()) {
+            // la base (et sur un escalier le tracé) dépend de l'hôte
+            return Err(format!("Sélectionnez aussi l’hôte du garde-corps « {} » ({}).", g.nom, h.genre().to_lowercase()));
         }
     }
     for m in &mut fragment.murs {

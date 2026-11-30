@@ -1213,7 +1213,7 @@ fn creations_independantes_barres_escaliers_gardes_terrains_importes_et_types() 
                     hauteur: 1000.0,
                     remplissage: Remplissage::Plein,
                     type_garde_corps: None,
-                    escalier: None,
+                    hote: None,
                 }),
                 "terrain" => q.terrains.push(site::Terrain {
                     id,

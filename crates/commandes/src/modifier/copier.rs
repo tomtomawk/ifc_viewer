@@ -224,11 +224,22 @@ impl ExecutionCopier for Projet {
                 let composants: Vec<_> = self.composants.iter().filter(|x| set.contains(&x.id)).map(|x| Composant { id: map[&x.id].clone(), ..x.clone() }).collect();
                 self.composants.extend(composants);
                 let escaliers: Vec<_> = self.escaliers.iter().filter(|e| set.contains(&e.id)).map(|e| Escalier { id: map[&e.id].clone(), ..e.clone() }).collect();
+                // hôte copié avec lui : la copie le suit ; sinon elle garde le même hôte
+                // (terrain, dalle, mur), sauf un escalier, qui recalerait la copie sur l'original
+                if let Some(g) = self.garde_corps.iter().find(|g| set.contains(&g.id) && hote_escalier_hors(g, &set)) {
+                    return Err(format!("« {} » suit son escalier : copiez l'escalier avec lui.", g.nom));
+                }
                 let garde_corps: Vec<_> = self
                     .garde_corps
                     .iter()
                     .filter(|g| set.contains(&g.id))
-                    .map(|g| GardeCorps { id: map[&g.id].clone(), escalier: g.escalier.as_ref().map(|e| map.get(e).unwrap_or(e).clone()), ..g.clone() })
+                    .map(|g| {
+                        let mut copie = GardeCorps { id: map[&g.id].clone(), ..g.clone() };
+                        if let Some(h) = &mut copie.hote && let Some(nouveau) = map.get(h.id()) {
+                            *h.id_mut() = nouveau.clone();
+                        }
+                        copie
+                    })
                     .collect();
                 self.escaliers.extend(escaliers);
                 self.garde_corps.extend(garde_corps);
@@ -299,4 +310,9 @@ fn remapper_annotation(annotation: &mut documentation::Annotation, ids: &HashMap
         }
         _ => {}
     }
+}
+
+/// Garde-corps posé sur un escalier absent de `set` : son tracé suit l'escalier.
+pub(crate) fn hote_escalier_hors(g: &GardeCorps, set: &std::collections::HashSet<String>) -> bool {
+    matches!(&g.hote, Some(modele::elements::garde_corps_hote::HoteGardeCorps::Escalier { id, .. }) if !set.contains(id))
 }

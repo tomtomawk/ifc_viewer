@@ -263,7 +263,7 @@ fn construire() -> R<Projet> {
     let esc = cmd(&mut m.p, json!({"action": "escalier", "escalier": {"id": "", "nom": "Escalier principal", "niveau": rdc, "niveau_haut": r1,
         "hauteur": 2900.0, "trace": [[7150.0, 900.0], [11050.0, 900.0]], "largeur": 1000.0, "hauteur_marche": 180.0, "paillasse": 180.0, "sous_face": "lissee"}}))?[0].clone();
     cmd(&mut m.p, json!({"action": "garde_corps", "garde_corps": {"id": "", "nom": "Main courante", "niveau": rdc, "trace": [[7150.0, 1370.0], [11050.0, 1370.0]],
-        "hauteur": 900.0, "remplissage": "barreaudage", "escalier": esc}}))?;
+        "hauteur": 900.0, "remplissage": "barreaudage", "hote": {"genre": "escalier", "id": esc, "cote": "gauche", "retrait": 30.0}}}))?;
     cmd(&mut m.p, json!({"action": "garde_corps", "garde_corps": {"id": "", "nom": "Garde-corps de la trémie", "niveau": r1,
         "trace": [[7130.0, 400.0], [7130.0, 1510.0], [11000.0, 1510.0]], "hauteur": 1000.0, "remplissage": "vitre"}}))?;
     cmd(&mut m.p, json!({"action": "garde_corps", "garde_corps": {"id": "", "nom": "Garde-corps de la porte-fenêtre", "niveau": r1,

@@ -92,6 +92,7 @@ impl Execution for Projet {
         super::verrous::verifier(self, &p)?;
         p.detacher_couches_disjointes(self);
         p.recaler_menuiseries(self)?;
+        p.synchroniser_garde_corps();
         p.actualiser_pieces();
         p.verifier()?;
         Ok((p, ids))
@@ -131,9 +132,9 @@ impl ExecutionInterne for Projet {
                 out.insert(m.id.clone());
             }
         }
-        // garde-corps hébergés : suivent leur escalier
+        // garde-corps hébergés : suivent leur hôte (escalier, terrain, dalle, mur)
         for g in &self.garde_corps {
-            if g.escalier.as_ref().is_some_and(|e| out.contains(e)) {
+            if g.hote.as_ref().is_some_and(|h| out.contains(h.id())) {
                 out.insert(g.id.clone());
             }
         }

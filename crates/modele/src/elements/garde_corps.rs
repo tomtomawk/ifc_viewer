@@ -311,6 +311,7 @@ impl TypeGardeCorps {
             ));
         }
         let haut = self.hauteur - self.jeu_haut;
+        let base = g.altimetrie(p)?;
         let mut precedent_termine_au_sommet = false;
         let mut sections_verticales = HashMap::new();
         for segment in g.trace.windows(2) {
@@ -325,9 +326,9 @@ impl TypeGardeCorps {
             }
             let axe = (b - a) / longueur;
             let n = axe.perp().extend(0.0);
-            let position = |q: DVec2| Ok::<_, String>(q.extend(g.base(p, q)?));
-            // Lisses continues en plan, échantillonnées uniquement le long d'un escalier.
-            let divisions = if g.escalier.is_some() {
+            let position = |q: DVec2| Ok::<_, String>(q.extend(base.z(q)?));
+            // Lisses continues en plan, échantillonnées le long d'un hôte (marches, terrain).
+            let divisions = if g.hote.is_some() {
                 (longueur / 250.0).ceil() as usize
             } else {
                 1
@@ -459,7 +460,7 @@ mod tests {
             hauteur: 1000.0,
             remplissage: Remplissage::Barreaudage,
             type_garde_corps: Some("type".into()),
-            escalier: None,
+            hote: None,
         });
         let p = Projet::lire_json(&p.json().unwrap()).unwrap();
         let solides = p.garde_corps[0].solides(&p).unwrap();
@@ -482,7 +483,7 @@ mod tests {
                 l.materiau = Some("Bois".into());
             }
             p.types_garde_corps.push(t.clone());
-            let g = GardeCorps { id: format!("g{k}"), nom: "G".into(), niveau: "niv".into(), decalage: 0.0, trace: vec![[0.0, 0.0], [2000.0, 0.0]], hauteur: t.hauteur, remplissage: t.remplissage, type_garde_corps: Some(t.id.clone()), escalier: None };
+            let g = GardeCorps { id: format!("g{k}"), nom: "G".into(), niveau: "niv".into(), decalage: 0.0, trace: vec![[0.0, 0.0], [2000.0, 0.0]], hauteur: t.hauteur, remplissage: t.remplissage, type_garde_corps: Some(t.id.clone()), hote: None };
             let solides = t.solides(&p, &g).unwrap();
             assert!(solides.iter().any(|(m, _, _)| m.as_deref() == Some(MATERIAU_ACIER)), "{}", t.nom);
             if !t.lisses.is_empty() {

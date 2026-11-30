@@ -23,45 +23,58 @@ impl Application {
             paillasse: self.dessin2d.esc_paillasse.unwrap_or(150.0),
             sous_face: self.dessin2d.esc_sous_face,
             balance: self.dessin2d.esc_balance,
-            usage: modele::elements::escalier_usage::UsageEscalier::depuis_nom(&self.ruban_edition.texte_option(Outil::Escalier, 3)),
+            usage: modele::elements::escalier_usage::UsageEscalier::depuis_nom(&self.ruban_edition.texte_option(Outil::Escalier, 2)),
         })
     }
 
-    /// Crée l'escalier et ses garde-corps selon les réglages du ruban.
+    /// Crée l'escalier ; ses garde-corps se posent ensuite avec l'outil Garde-corps.
     pub(crate) fn creer_escalier(&mut self, trace: Vec<[f64; 2]>) -> Result<(), String> {
-        use crate::zones::ruban::Outil;
         let escalier = self.escalier_du_trace(&trace)?;
-        let id = self.executer_bim(Commande::Escalier { escalier })?.into_iter().next().ok_or("Escalier non créé.")?;
-        let cotes = match self.ruban_edition.texte_option(Outil::Escalier, 2).as_str() {
-            "Gauche" => vec![0],
-            "Droite" => vec![1],
-            "Aucun" => vec![],
-            _ => vec![0, 1],
-        };
-        self.garde_corps_escalier(&id, &cotes)?;
+        self.executer_bim(Commande::Escalier { escalier })?;
         self.status = "Escalier créé — Ctrl+S pour enregistrer.".into();
         Ok(())
     }
 
-    /// Garde-corps hébergés par l'escalier `id` : côtés 0 (gauche) et 1 (droite) du
-    /// sens de montée, à 50 mm du bord.
-    pub(crate) fn garde_corps_escalier(&mut self, id: &str, cotes: &[usize]) -> Result<(), String> {
+    /// Garde-corps posés sur les côtés `cotes` de l'escalier `id`, à 50 mm du bord ; un
+    /// côté qui en porte déjà un est passé.
+    pub(crate) fn garde_corps_escalier(&mut self, id: &str, cotes: &[modele::elements::garde_corps_hote::CoteEscalier]) -> Result<(), String> {
+        use modele::elements::garde_corps_hote::HoteGardeCorps;
         let (p, _) = self.natif.as_ref().ok_or("Aucun projet natif.")?;
-        let e = p.escaliers.iter().find(|e| e.id == id).ok_or("Escalier absent.")?.clone();
-        let traces = e.traces_garde_corps(50.0);
-        for &k in cotes {
-            self.creer_garde_corps(traces[k].clone(), Some(e.id.clone()))?;
+        let libres: Vec<_> = cotes.iter().copied().filter(|c| !p.garde_corps.iter().any(|g| matches!(&g.hote, Some(HoteGardeCorps::Escalier { id: e, cote, .. }) if e == id && cote == c))).collect();
+        if libres.is_empty() {
+            return Err("Ce côté de l'escalier porte déjà un garde-corps.".into());
+        }
+        for cote in libres {
+            self.creer_garde_corps(Vec::new(), Some(HoteGardeCorps::Escalier { id: id.into(), cote, retrait: 50.0 }))?;
         }
         Ok(())
     }
 
-    /// Crée un garde-corps (réglages du ruban), hébergé ou non par un escalier.
-    pub(crate) fn creer_garde_corps(&mut self, trace: Vec<[f64; 2]>, escalier: Option<String>) -> Result<String, String> {
+    /// Garde-corps tracé avec l'outil : hôte du genre choisi dans les paramètres, trouvé
+    /// sous le milieu du premier segment.
+    pub(crate) fn creer_garde_corps_trace(&mut self, trace: Vec<[f64; 2]>) -> Result<String, String> {
         use crate::zones::ruban::Outil;
+        let genre = self.ruban_edition.texte_option(Outil::GardeCorps, 3);
+        if genre == "Aucun" {
+            return self.creer_garde_corps(trace, None);
+        }
         let (p, _) = self.natif.as_ref().ok_or("Aucun projet natif.")?;
-        let niveau = match escalier.as_ref().and_then(|id| p.escaliers.iter().find(|e| &e.id == id)) {
-            Some(e) => e.niveau.clone(),
-            None => self.niveau_trace().ok_or("Créez d'abord un niveau.")?,
+        let q = (DVec2::from_array(trace[0]) + DVec2::from_array(trace[1])) / 2.0;
+        let niveau = self.niveau_trace();
+        let hote = modele::elements::garde_corps_hote::HoteGardeCorps::trouver(p, &genre, q, niveau.as_deref())?;
+        self.creer_garde_corps(trace, Some(hote))
+    }
+
+    /// Crée un garde-corps (réglages du ruban), hébergé ou non. Sur un escalier, le
+    /// tracé est recalculé depuis l'escalier.
+    pub(crate) fn creer_garde_corps(&mut self, trace: Vec<[f64; 2]>, hote: Option<modele::elements::garde_corps_hote::HoteGardeCorps>) -> Result<String, String> {
+        use crate::zones::ruban::Outil;
+        use modele::elements::garde_corps_hote::HoteGardeCorps;
+        let (p, _) = self.natif.as_ref().ok_or("Aucun projet natif.")?;
+        let sur_escalier = matches!(hote, Some(HoteGardeCorps::Escalier { .. }));
+        let niveau = match &hote {
+            Some(HoteGardeCorps::Escalier { id, .. }) => p.escaliers.iter().find(|e| &e.id == id).ok_or("Escalier absent.")?.niveau.clone(),
+            _ => self.niveau_trace().ok_or("Créez d'abord un niveau.")?,
         };
         let standard = self.standard_garde_corps();
         let type_actif = self.ruban_edition.type_garde_corps.as_ref()
@@ -71,12 +84,12 @@ impl Application {
             id: String::new(),
             nom: format!("Garde-corps {}", p.garde_corps.len() + 1),
             niveau,
-            decalage: if escalier.is_some() { 0.0 } else { self.ruban_edition.nombre_option(Outil::GardeCorps, 1) },
+            decalage: if sur_escalier { 0.0 } else { self.ruban_edition.nombre_option(Outil::GardeCorps, 1) },
             trace,
             hauteur: t.hauteur,
             remplissage: t.remplissage,
             type_garde_corps: type_actif.map(|t| t.id.clone()),
-            escalier,
+            hote,
         };
         self.executer_bim(Commande::GardeCorps { garde_corps })?.into_iter().next().ok_or_else(|| "Garde-corps non créé.".to_string())
     }
@@ -494,7 +507,6 @@ mod tests {
         app.ruban_edition.activer_outil(Outil::Escalier);
         app.ruban_edition.definir_nombre_option(Outil::Escalier, 0, 1000.0);
         app.ruban_edition.definir_nombre_option(Outil::Escalier, 1, 175.0);
-        app.ruban_edition.definir_texte_option(Outil::Escalier, 2, "Aucun");
         app.dessin2d.esc_balance = Some(5);
         app.dessin2d.giron_impose = Some(300.0);
 
@@ -562,7 +574,7 @@ mod tests {
         app.ruban_edition.activer_outil(Outil::Escalier);
         app.ruban_edition.definir_nombre_option(Outil::Escalier, 0, 1400.0);
         app.ruban_edition.definir_nombre_option(Outil::Escalier, 1, 175.0);
-        app.ruban_edition.definir_texte_option(Outil::Escalier, 3, "ERP");
+        app.ruban_edition.definir_texte_option(Outil::Escalier, 2, "ERP");
         app.dessin2d.esc_balance = Some(5);
         app.dessin2d.giron_impose = Some(300.0);
         // axe : 2500 puis montée ; foulée à 100 mm de l'axe côté intérieur (gauche)

@@ -8,6 +8,7 @@ pub mod piece;
 pub mod escalier;
 pub mod escalier_balance;
 pub mod escalier_usage;
+pub mod garde_corps_hote;
 pub mod garde_corps;
 pub mod modenature;
 pub mod pente;

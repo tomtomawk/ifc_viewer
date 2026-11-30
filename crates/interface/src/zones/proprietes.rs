@@ -364,14 +364,13 @@ impl Application {
                     });
                 });
                 ui.end_row();
-                if g.escalier.is_none() {
-                    ui.label("Décalage");
-                    change |= ui.add(egui::DragValue::new(&mut g.decalage).dimensions().speed(5.0)).changed();
-                    ui.end_row();
-                }
+                ui.label("Décalage");
+                change |= ui.add(egui::DragValue::new(&mut g.decalage).dimensions().speed(5.0))
+                    .on_hover_text(if g.hote.is_some() { "Au-dessus de l'hôte" } else { "Au-dessus du niveau" }).changed();
+                ui.end_row();
+                change |= crate::zones::proprietes_garde_corps::champs_hote(ui, projet, &mut g);
             });
-            let hote = g.escalier.as_ref().and_then(|id| projet.escaliers.iter().find(|e| &e.id == id)).map(|e| e.nom.clone());
-            ui.label(RichText::new(match hote { Some(n) => format!("Suit l'escalier « {n} » · longueur {}", modele::unite::unite().afficher(g.longueur())), None => format!("Longueur {}", modele::unite::unite().afficher(g.longueur())) }).weak());
+            ui.label(RichText::new(format!("Longueur {}", modele::unite::unite().afficher(g.longueur()))).weak());
             if change {
                 let mut p = projet.clone();
                 let id = g.id.clone();

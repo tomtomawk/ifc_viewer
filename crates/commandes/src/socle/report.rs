@@ -11,7 +11,7 @@ pub const PROPRES: &[&str] = &[
     // identité
     "id", "nom", "numero", "origine",
     // rattachement
-    "assemblage", "couches", "mur", "escalier", "vue",
+    "assemblage", "couches", "mur", "escalier", "hote", "vue",
     // géométrie du projet
     "axe", "contours", "contour", "points", "point", "position", "debut", "fin", "trace", "abscisse", "rotation", "pentes", "talus_dessus", "remblais",
     // géométrie des familles

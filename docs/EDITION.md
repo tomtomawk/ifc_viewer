@@ -590,16 +590,23 @@ d'ouverture libre est `libre` ; l'ancien nom `baie` n'est plus accepté.
   65 cm ; en ERP, volée droite de plus de 25 marches. L'aperçu pose les marches tournantes au giron
   visé le long de la foulée (celles qui tiennent sur le tracé déjà dessiné), compte
   les marches posées sur les marches à poser et la longueur restante, et signale un
-  giron de rive inférieur à 100 mm.
-  Le ruban choisit les garde-corps créés avec l'escalier (deux
-  côtés, gauche, droite, aucun).
-- **Garde-corps** (Modéliser) : tracé en plan (hauteur, décalage, remplissage
-  barreaudage, panneau plein ou vitrage) ; main courante, lisse basse, montants aux
-  sommets et tous les 1,5 m au plus, barreaux tous les 110 mm. Sur un escalier
-  sélectionné, la barre d'options ajoute des garde-corps hébergés (deux côtés,
-  gauche, droite) dont la base suit les marches ; ils suivent l'escalier copié et
-  partent avec lui. Escaliers et garde-corps se déplacent, se copient, se tournent,
-  s'exportent en IFC (IfcStair, IfcRailing) et entrent dans les nomenclatures.
+  giron de rive inférieur à 100 mm. L'escalier se crée sans garde-corps.
+- **Garde-corps** (Modéliser) : élément indépendant, tracé en plan (hauteur,
+  décalage, remplissage barreaudage, panneau plein ou vitrage, **hôte**) ; main
+  courante, lisse basse, montants aux sommets et tous les 1,5 m au plus, barreaux
+  tous les 110 mm. L'hôte (Aucun, Escalier, Terrain, Dalle, Mur) se choisit dans les
+  paramètres de l'outil ; l'élément de ce genre est pris sous le milieu du premier
+  segment tracé. Sa base suit l'hôte (décalage en plus) : nez de marche de la rive
+  de l'escalier, horizontale sur les paliers ; terrain naturel ; dessus d'une dalle,
+  d'un sol ou d'un terre-plein ; haut d'un mur (muret, acrotère). Sur un escalier, le
+  garde-corps prend le côté le plus proche du tracé à 50 mm du bord : son tracé est
+  recalculé depuis l'escalier (largeur, tracé, déplacement) ; côté et retrait se
+  règlent dans les propriétés, où l'on peut aussi détacher le garde-corps de son
+  hôte. Un escalier seul sélectionné propose aussi, dans la barre d'options, des
+  garde-corps Deux côtés, Gauche ou Droite (un par côté au plus). Un garde-corps suit
+  son hôte quand celui-ci est déplacé, copié ou supprimé ; posé sur un escalier, il
+  ne se déplace ni ne se copie seul. Escaliers et garde-corps s'exportent en IFC
+  (IfcStair, IfcRailing) et entrent dans les nomenclatures.
 - **Annuler / Rétablir**, Ctrl+Z et Ctrl+Maj+Z, ont un historique propre à chaque
   document. Les flèches après Sortie annulent ou rétablissent une étape ; leurs
   flèches donnent accès à la liste pour remonter ou rétablir plusieurs étapes.
@@ -875,8 +882,8 @@ Suppr demande confirmation de suppression. `CS` reprend les paramètres des murs
 éléments horizontaux à pente uniforme, poteaux, poutres, ouvertures natives simples,
 escaliers, garde-corps, composants (un végétal ouvre l'outil Arbre), pièces, terrains, limites de propriété,
 quadrillages, coupes, élévations et annotations. Il ouvre l'outil correspondant pour
-un nouveau placement ou tracé. Pour un escalier, choisissez les garde-corps dans
-le ruban avant de tracer si vous souhaitez en créer.
+un nouveau placement ou tracé ; les garde-corps d'un escalier se posent ensuite avec
+l'outil Garde-corps ou la barre d'options de l'escalier sélectionné.
 Les commandes Créer à l'identique et Supprimer sont aussi accessibles par leurs icônes dans l'onglet Modifier.
 Le sous-projet de base est `A` et la variante par défaut est `Principale` ; le contexte
 de la sélection est affiché dans Propriétés.

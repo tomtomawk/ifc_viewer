@@ -289,7 +289,7 @@ Type des prochains éléments horizontaux."), Some(&vignette));
             .into_iter()
             .enumerate()
             .filter(|(k, _)| outil != Outil::Ouverture || (*k != 0 && (*k != 3 || fenetre)))
-            .filter(|(k, _)| !garde_corps_type || *k == 1)
+            .filter(|(k, _)| !garde_corps_type || *k == 1 || *k == 3)
             // la hauteur de marche se règle dans le schéma de l'escalier
             .filter(|(k, _)| outil != Outil::Escalier || *k != 1)
             .collect();

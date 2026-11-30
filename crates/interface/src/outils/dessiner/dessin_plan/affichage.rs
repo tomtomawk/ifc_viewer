@@ -629,7 +629,7 @@ impl Application {
             Some(Usage::Mur) => "Ctrl : justification · Espace : inverser le sens · ",
             Some(Usage::Escalier) if self.dessin2d.esc_balance.is_some() => "Ctrl ou Espace : justification de la ligne · Un sommet par tournant · Entrée ou clic droit pour terminer · ",
             Some(Usage::Escalier) => "Ctrl ou Espace : justification de la ligne · Longueur magnétisée au giron · Départ, un sommet par palier · Le tracé s'arrête et se termine à la dernière marche · ",
-            Some(Usage::GardeCorps) => "Cliquer les sommets · Sur un escalier, sélectionner Garde-corps dans les options · ",
+            Some(Usage::GardeCorps) => "Cliquer les sommets · Hôte (paramètres) : élément sous le premier segment ; sur un escalier, le côté le plus proche · ",
             Some(Usage::Cadrage) => "Tracer un contour fermé, puis valider · ",
             Some(Usage::Terrain) if self.dessin2d.dalle.is_empty() => "Tracer le périmètre fermé du terrain · ",
             _ => "",

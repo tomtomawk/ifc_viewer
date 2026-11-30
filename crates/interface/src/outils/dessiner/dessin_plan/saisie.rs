@@ -32,7 +32,7 @@ impl Application {
                     continue;
                 }
                 let trace: Vec<[f64; 2]> = points.iter().map(|p| p.to_array()).collect();
-                let r = if escalier { self.creer_escalier(trace) } else { self.creer_garde_corps(trace, None).map(|_| ()) };
+                let r = if escalier { self.creer_escalier(trace) } else { self.creer_garde_corps_trace(trace).map(|_| ()) };
                 if let Err(e) = r {
                     self.dessin2d.message = Some(e);
                 }

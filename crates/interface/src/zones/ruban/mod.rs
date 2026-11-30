@@ -712,13 +712,13 @@ fn champs(o: Outil) -> Vec<Champ> {
         Escalier => vec![
             Nombre("Largeur", 1000.0, " mm"),
             Nombre("Hauteur de marche", 175.0, " mm"),
-            Choix("Garde-corps", &["Deux côtés", "Gauche", "Droite", "Aucun"]),
             Choix("Usage", &["Logement privé", "Partie commune", "ERP"]),
         ],
         GardeCorps => vec![
             Nombre("Hauteur", 1000.0, " mm"),
             Nombre("Décalage", 0.0, " mm"),
             Choix("Remplissage", &["Barreaudage", "Panneau plein", "Vitrage"]),
+            Choix("Hôte", &["Aucun", "Escalier", "Terrain", "Dalle", "Mur"]),
         ],
         Ouverture => vec![
             Choix("Ouverture", &["Porte", "Fenêtre", "Libre"]),
