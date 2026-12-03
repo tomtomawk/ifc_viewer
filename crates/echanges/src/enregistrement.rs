@@ -103,7 +103,10 @@ pub fn enregistrer_natif(p: &Projet, chemin: &Path) -> Result<(), String> {
     Projet::lire_json(&json)?;
     ecrire_atomique(chemin,json.as_bytes())
 }
-pub fn chemin_recuperation(chemin: &Path) -> PathBuf { chemin.with_extension("recuperation.json") }
+/// Copie de récupération voisine du projet, enregistrée au format natif.
+pub fn chemin_recuperation(chemin: &Path) -> PathBuf {
+    chemin.with_extension(format!("recuperation.{EXTENSION_PROJET}"))
+}
 /// Copies de récupération en attente : rang de la dernière demande par fichier (une
 /// demande plus ancienne, ou suivie d'un effacement, n'est pas écrite) et verrou tenu
 /// pendant chaque écriture ou effacement.
@@ -130,8 +133,9 @@ fn recuperations() -> &'static Recuperations {
                     let r = recuperations();
                     let _verrou = r.fichier.lock().unwrap_or_else(|e| e.into_inner());
                     if r.rangs.lock().unwrap_or_else(|e| e.into_inner()).get(&chemin) != Some(&rang) { continue; }
-                    if let Err(e) = enregistrer_natif(&projet, &chemin_recuperation(&chemin)) {
-                        *erreurs().lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("Copie de récupération non écrite ({}) : {e}", chemin_recuperation(&chemin).display()));
+                    let copie = chemin_recuperation(&chemin);
+                    if let Err(e) = enregistrer_natif(&projet, &copie) {
+                        *erreurs().lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("Copie de récupération non écrite ({}) : {e}", copie.display()));
                     }
                 }
             }
@@ -198,6 +202,33 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 
+    #[test]
+    fn copie_de_recuperation_ecrite_et_relue_en_bem() {
+        let dir = dossier();
+        let chemin = dir.join("Maison.BEM");
+        let copie = dir.join("Maison.recuperation.bem");
+        let mut projet = Projet::nouveau("Maison");
+        enregistrer_natif(&projet, &chemin).unwrap();
+        let original = std::fs::read(&chemin).unwrap();
+        projet.nom = "Maison modifiée".into();
+
+        recuperer_plus_tard(&projet, &chemin).unwrap();
+        let debut = Instant::now();
+        while !copie.exists() {
+            assert!(debut.elapsed().as_secs() < 10, "copie de récupération absente");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let relu = Projet::lire_json(&std::fs::read_to_string(&copie).unwrap()).unwrap();
+        assert_eq!(relu.identite, projet.identite);
+        assert_eq!(relu.nom, projet.nom);
+        effacer_recuperation(&chemin);
+        assert!(!copie.exists());
+        assert_eq!(std::fs::read(&chemin).unwrap(), original);
+        std::fs::remove_file(chemin).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
     /// L'échec d'une copie de récupération écrite en arrière-plan est rendu à
     /// l'interface, une seule fois.
     #[test]
@@ -210,7 +241,7 @@ mod tests {
             assert!(debut.elapsed().as_secs() < 10, "aucune erreur rendue");
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
-        assert!(e.contains("Copie de récupération non écrite") && e.contains("projet.recuperation.json"), "{e}");
+        assert!(e.contains("Copie de récupération non écrite") && e.contains("projet.recuperation.bem"), "{e}");
         assert_eq!(erreur_recuperation(), None);
     }
     static TEST: AtomicU64 = AtomicU64::new(0);

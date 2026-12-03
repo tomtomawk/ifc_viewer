@@ -617,7 +617,7 @@ d'ouverture libre est `libre` ; l'ancien nom `baie` n'est plus accepté.
   défaut, de 16 à 4 096) ; les 10 derniers restent toujours, quelle que soit leur
   taille.
 - **Enregistrer / Enregistrer sous** valident le modèle et remplacent le fichier
-  atomiquement. Chaque modification appliquée écrit une copie `.recuperation.json`.
+  atomiquement. Sur poste, chaque modification appliquée écrit une copie `.recuperation.bem`.
   À la réouverture, l'application propose de la restaurer. Enregistrer ou fermer
   explicitement sans enregistrer supprime cette copie de récupération.
 - **Dessin 2D** (Documenter) : polyligne, spline et cercle se tracent
