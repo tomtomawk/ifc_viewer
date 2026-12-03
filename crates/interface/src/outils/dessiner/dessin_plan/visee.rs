@@ -71,6 +71,164 @@ impl Application {
         viser(&mut self.dessin2d.reperage, &source, c, &visee)
     }
 
+    /// Géométries d'accrochage. Annotation : dessins de la vue et, en plan, murs (contours
+    /// et axes), éléments horizontaux et quadrillages de son niveau. Mur : murs qui
+    /// traversent le plan de tracé, éléments horizontaux, quadrillages et dessins de la
+    /// vue en plan ouverte. Les silhouettes et contours coupés du dessin de la vue
+    /// fournissent aussi les segments des autres objets.
+    fn geoms_dessin(&mut self) -> Vec<Geom> {
+        self.geoms_dessin_avec_mode(false)
+    }
+
+    pub(super) fn geoms_dessin_avec_mode(&mut self, selection: bool) -> Vec<Geom> {
+        if let Some(g) = self.geoms_profil_mur() { return g; }
+        let Some((usage, _)) = self.usage_dessin().or_else(||(self.poignee_axe.is_some() || self.glisse_milieu.is_some() || self.dessin2d.arc_glisse.is_some()).then_some((Usage::Mur,OutilDessin::Ligne))).or_else(|| (self.texte_annotation_actif() || self.niveau_vue_actif() || self.id_poignee_annotation().is_some()).then_some((Usage::Annotation, OutilDessin::Polyligne))) else { return Vec::new() };
+        self.preparer_segments_accrochage();
+        let vue = self.vue_native_id();
+        let altitude = if let Some((id,_,_))=&self.dessin2d.arc_glisse {self.natif.as_ref().and_then(|(p,_)|p.trajectoire_justification(id)).map_or(0.0,|a|a.1)} else if self.poignee_axe.is_some() || self.glisse_milieu.is_some() {self.axe_selection().map_or(0.0,|a|a.3)} else {self.altitude_trace()};
+        let exclu=self.poignee_axe.as_ref().map(|a|a.0.as_str()).or_else(||self.glisse_milieu.as_ref().map(|a|a.0.as_str())).or_else(||self.dessin2d.arc_glisse.as_ref().map(|a|a.0.as_str())).or_else(||self.id_poignee_annotation()).or_else(||self.dessin2d.edition_contour.as_ref().map(|e|e.id.as_str()));
+        let visibilite = if selection {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.visible.hash(&mut h);
+            self.affichage().hash(&mut h);
+            h.finish()
+        } else { 0 };
+        let plan_coupe = if selection { self.plan_coupe().map(|p| p.to_array().map(f32::to_bits)) } else { None };
+        let orientation = if selection { Some((self.camera.forward().to_array().map(f32::to_bits), self.camera.up().to_array().map(f32::to_bits))) } else { None };
+        let niveau_poutre = if usage == Usage::Poutre {
+            self.bim.poutre.niveau.clone().or_else(|| self.niveau_trace())
+        } else {
+            exclu.and_then(|id| self.natif.as_ref()?.0.barres.iter().find(|b| b.id == id).map(|b| b.niveau.clone()))
+        };
+        let cle = format!("{usage:?}|{}|{altitude}|{niveau_poutre:?}|{exclu:?}|{selection}|{visibilite}|{plan_coupe:?}|{orientation:?}", vue.as_deref().unwrap_or(""));
+        if let Some((r, k, g)) = &self.dessin2d.geoms
+            && *r == self.bim.revision && *k == cle {
+                return g.clone();
+            }
+        let Some((p, _)) = &self.natif else { return Vec::new() };
+        let plan = vue.as_ref().and_then(|id| p.vues.iter().find(|v| &v.id == id)).and_then(|v| match &v.genre {
+            modele::GenreVue::Plan { niveau, .. } => Some(niveau.clone()),
+            _ => None,
+        });
+        // origine du projet : point accrochable (segment de longueur nulle)
+        let mut g = if selection { Vec::new() } else { vec![Geom::Segment([DVec2::ZERO, DVec2::ZERO])] };
+        // dessins de la vue : toujours pour une annotation, en plan pour un mur
+        if !selection && let Some(vue) = vue.as_ref().filter(|_| usage == Usage::Annotation || plan.is_some()) {
+            for a in p.annotations.iter().filter(|a| &a.vue == vue && exclu != Some(a.id.as_str()) && self.dessin2d.edition_contour.as_ref().is_none_or(|e| e.id != a.id)) {
+                if let Some(f) = a.forme.forme_2d() {
+                    g.extend(f.geoms());
+                }
+            }
+        }
+        let modele = usage != Usage::Annotation || plan.is_some();
+        if modele {
+            let seg = |a: [f64; 2], b: [f64; 2]| Geom::Segment([DVec2::from_array(a), DVec2::from_array(b)]);
+            let visible = |genre: &str, id: &str| !selection || self.scene.as_ref().and_then(|s| s.object_of.get(&modele::identifiants::id_natif(genre, id))).and_then(|i| self.visible.get(*i as usize)).copied().unwrap_or(false);
+            let coupes = modele::murs::jonctions::coupes(p);
+            let retenu = |m: &modele::Mur| match usage {
+                Usage::Annotation => plan.as_ref() == Some(&m.niveau),
+                _ => p.bas_haut(m).is_some_and(|(b, h)| altitude >= b - 0.1 && altitude <= h + 0.1),
+            };
+            // `exclu` : mur dont on déplace la poignée (et ses couches) ; sans poignée, aucun
+            // mur n'est exclu (comparer deux `None` excluait tous les murs simples)
+            let exclu_mur = |m: &modele::Mur| exclu.is_some_and(|e| e == m.id || m.assemblage.as_deref() == Some(e));
+            for m in p.murs.iter().filter(|m| (selection || retenu(m)) && !exclu_mur(m) && visible("mur", &m.id)) {
+                if let Some(c) = modele::murs::jonctions::contour(p, m, &coupes) {
+                    for k in 0..4 {
+                        g.push(seg(c[k], c[(k + 1) % 4]));
+                    }
+                }
+                match m.axe {
+                    modele::Axe::Droit { debut, fin } => if !selection { g.push(seg(debut, fin)); },
+                    modele::Axe::Arc { debut, fin, centre, .. } => {
+                        let o = DVec2::from_array(centre);
+                        let (a, b) = (DVec2::from_array(debut), DVec2::from_array(fin));
+                        let r = a.distance(o);
+                        let a0 = (a - o).to_angle();
+                        let direct = matches!(m.axe, modele::Axe::Arc { direct: true, .. });
+                        let mut balayage = (b - o).to_angle() - a0;
+                        balayage = if direct { balayage.rem_euclid(std::f64::consts::TAU) } else { -(-balayage).rem_euclid(std::f64::consts::TAU) };
+                        // faces intérieure et extérieure (et leurs extrémités), en sélection
+                        // comme en tracé ; l'axe en plus hors sélection
+                        let e = p.type_mur(&m.type_mur).map_or(0.0, |t| t.epaisseur()) * 0.5;
+                        if r > e && e > 0.0 {
+                            for rayon in [r - e, r + e] { g.push(Geom::Arc { centre: o, rayon, depart: a0, balayage }); }
+                            for angle in [a0, a0 + balayage] {
+                                let d = DVec2::from_angle(angle);
+                                g.push(Geom::Segment([o + d * (r - e), o + d * (r + e)]));
+                            }
+                        }
+                        if !selection { g.push(Geom::Arc { centre: o, rayon: r, depart: a0, balayage }); }
+                    }
+                }
+            }
+            for d in p.dalles.iter().filter(|d| (usage != Usage::Annotation || plan.as_ref() == Some(&d.niveau)) && self.dessin2d.edition_contour.as_ref().is_none_or(|e| e.id != d.id) && visible("dalle", &d.id)) {
+                for c in &d.contours {
+                    for k in 0..c.len() {
+                        g.push(seg(c[k], c[(k + 1) % c.len()]));
+                    }
+                }
+            }
+            if !selection && let Some(niveau) = &niveau_poutre {
+                for b in p.barres.iter().filter(|b| b.genre == modele::GenreBarre::Poutre && &b.niveau == niveau && exclu != Some(b.id.as_str())) {
+                    g.push(seg([b.debut[0], b.debut[1]], [b.fin[0], b.fin[1]]));
+                }
+            }
+            for t in p.terrains.iter().filter(|t| exclu != Some(t.id.as_str()) && visible("terrain", &t.id)) {
+                for i in 0..t.contour.len() {
+                    let a = t.contour[i]; let b = t.contour[(i + 1) % t.contour.len()];
+                    g.push(seg([a[0], a[1]], [b[0], b[1]]));
+                }
+            }
+            for l in p.limites_propriete.iter().filter(|l| exclu != Some(l.id.as_str()) && visible("limite_propriete", &l.id)) {
+                for i in 0..l.contour.len() { g.push(seg(l.contour[i], l.contour[(i + 1) % l.contour.len()])); }
+            }
+            for q in &p.quadrillages {
+                g.push(seg(q.debut, q.fin));
+            }
+        }
+        if let (Some(scene), Some((o, u, h))) = (&self.scene, self.repere_dessin()) {
+            let mut exclus = exclu.map_or_else(HashSet::new, |id| crate::saisie::segments_vue::ids_exclus(p, |x| x == id));
+            // En plan, garder les axes, faces et arcs exacts déjà collectés pour les murs.
+            if plan.is_some() {
+                exclus.extend(p.murs.iter().filter(|m| !selection || matches!(m.axe, modele::Axe::Arc { .. }))
+                    .map(|m| modele::identifiants::id_natif("mur", &m.id)));
+            }
+            let point = |v: DVec3| {
+                let v = (v + scene.origin) * 1000.0 - o;
+                DVec2::new(v.dot(u), v.dot(h))
+            };
+            for segment in self.dessin2d.segments_vue.iter().flatten() {
+                if segment.role != noyau::trace2d::Role::Annotation
+                    && segment.element.is_none_or(|id| !exclus.contains(&id) && scene.model.parent.get(&id).is_none_or(|parent| !exclus.contains(parent))) {
+                    g.push(Geom::Segment(segment.points.map(point)));
+                }
+            }
+        }
+        // Le fond de plan est visible : ses contours projetés participent aussi aux
+        // accrochages, sans rendre ses éléments sélectionnables ou modifiables.
+        if let Some(source)=vue.as_ref().and_then(|id|p.vues.iter().find(|v|&v.id==id)).and_then(|v|v.fond_plan.as_ref()).and_then(|id|p.vues.iter().find(|v|&v.id==id))
+            && let Some(scene)=&self.scene {
+                let point=|v:glam::DVec3| (v+scene.origin).truncate()*1000.0;
+                for prim in self.primitives_fond_plan() {
+                    match prim.forme {
+                        noyau::trace2d::Forme::Segments(segments)=>for [a,b] in segments {g.push(Geom::Segment([point(a),point(b)]));},
+                        noyau::trace2d::Forme::Polyligne{points,fermee}=>{
+                            for w in points.windows(2) {g.push(Geom::Segment([point(w[0]),point(w[1])]));}
+                            if fermee && points.len()>2 && let (Some(&dernier), Some(&premier)) = (points.last(), points.first()) {g.push(Geom::Segment([point(dernier),point(premier)]));}
+                        },
+                        _=>{}
+                    }
+                }
+                for a in p.annotations.iter().filter(|a|a.vue==source.id && !source.elements_masques.contains(&a.id)) {
+                    if let Some(f)=a.forme.forme_2d() {g.extend(f.geoms());}
+                }
+            }
+        self.dessin2d.geoms = Some((self.bim.revision, cle, g.clone()));
+        g
+    }
+
     /// Source d'accrochage des vues du projet : géométrie de la vue, tracé en cours et
     /// contours en édition.
     fn geoms_trace(&mut self) -> Vec<Geom> {

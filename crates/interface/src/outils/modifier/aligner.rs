@@ -1,11 +1,11 @@
 //! Alignement par les segments du dessin en plan ou par les faces du maillage en 3D.
+use crate::saisie::segments_vue::{SegmentVue, segments_du_dessin};
 use crate::socle::projection::{ecran, ndc};
 use crate::*;
 use commandes::{
     Commande,
     alignement::{Geometrie, transformation},
 };
-use glam::DVec3;
 
 pub(crate) struct Cible {
     pub id: Option<String>,
@@ -18,15 +18,10 @@ impl Cible {
     }
 }
 
-struct SegmentPlan {
-    element: Option<Id>,
-    points: [DVec3; 2],
-}
-
 #[derive(Default)]
 pub(crate) struct Alignement {
     pub reference: Option<Cible>,
-    segments: Option<Vec<SegmentPlan>>,
+    segments: Option<Vec<SegmentVue>>,
     vue: Option<(usize, Option<usize>, bool)>,
 }
 
@@ -34,35 +29,6 @@ impl Alignement {
     pub fn invalider_plan(&mut self) {
         self.segments = None;
     }
-}
-
-fn segments_du_dessin(dessin: noyau::trace2d::Dessin) -> Vec<SegmentPlan> {
-    use noyau::trace2d::{Forme, Role};
-    let mut segments = Vec::new();
-    for primitive in dessin.primitives {
-        if !matches!(primitive.role, Role::Coupe | Role::Vu | Role::Annotation) {
-            continue;
-        }
-        let mut ajouter = |points| {
-            segments.push(SegmentPlan {
-                element: primitive.element,
-                points,
-            })
-        };
-        match primitive.forme {
-            Forme::Polyligne { points, fermee } => {
-                for paire in points.windows(2) {
-                    ajouter([paire[0], paire[1]]);
-                }
-                if fermee && points.len() > 2 {
-                    ajouter([points[points.len() - 1], points[0]]);
-                }
-            }
-            Forme::Segments(traits) => traits.into_iter().for_each(ajouter),
-            _ => {}
-        }
-    }
-    segments
 }
 
 impl Application {

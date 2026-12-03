@@ -130,8 +130,38 @@ def run(exe):
             apres = ecrans(horiz)
             assert apres["fin"][0] > 4800 and abs(apres["fin"][1] - b["fin"][1]) < 0.5, ("prolongement non accroché", b["fin"], apres["fin"])
 
+            # 5. Des segments hors murs servent de cible aux outils de modélisation.
+            modele = commande("projet_natif")["projet"]
+            section = next(t for t in modele["types_poteaux"] if t["nom"] == "Poteau BA 300 × 300")
+            commande("editer", {"action": "barre", "barre": {
+                "id": "", "nom": "Poteau d'essai", "genre": "poteau", "niveau": modele["niveaux"][0]["id"],
+                "type_barre": section["id"], "debut": [3200, 1300, 0], "fin": [3200, 1300, 2800],
+            }})
+            vue = modele["vues"][0]["id"]
+            commande("editer", {"action": "annoter", "annotation": {
+                "id": "", "vue": vue, "hauteur": 2.5, "forme": "ligne",
+                "debut": [1500, 1600], "fin": [2500, 1600],
+            }})
+            for outil in ["dalle", "mur"]:
+                commande("outil", outil)
+                for attendu, genre in [([3350, 1450], "Extrémité"), ([2000, 1600], "Milieu")]:
+                    cible = ecran(*attendu)
+                    pt = survol([cible[0] + 1, cible[1] + 1])
+                    assert pt["accroche"] == genre and sum((a - b) ** 2 for a, b in zip(pt["position"], attendu)) < 1, (outil, attendu, pt)
+                pt = survol(ecran(1750, 1610))
+                assert abs(pt["position"][0] - 1750) < 1 and abs(pt["position"][1] - 1600) < 1, (outil, pt)
+                commande("outil", "aucun")
+
+            # Le placement ponctuel emprunte une autre entrée que Mur et Dalle.
+            commande("outil", "poteau")
+            cible = ecran(2000, 1600)
+            saisie([{"action": "pointer", "x": cible[0] + 1, "y": cible[1] + 1}])
+            saisie([{"action": "clic", "x": cible[0] + 1, "y": cible[1] + 1}])
+            barres = commande("projet_natif")["projet"]["barres"]
+            assert len(barres) == 2 and sum((a - b) ** 2 for a, b in zip(barres[-1]["debut"], [2000, 1600])) < 1, barres
+
             commande("quitter", "abandonner"); p.wait(timeout=15)
-            print(f"Accrochage : {nombre} requêtes validées ; murs existants (dalle, mur), origine, perpendiculaire au dernier trait, prolongement en poignée OK")
+            print(f"Accrochage : {nombre} requêtes validées ; murs existants (dalle, mur), origine, perpendiculaire au dernier trait, prolongement en poignée, arête de poteau et segment 2D OK")
         except Exception:
             log.flush(); print((root / "instance.log").read_text(encoding="utf-8")[-2500:]); raise
         finally:
