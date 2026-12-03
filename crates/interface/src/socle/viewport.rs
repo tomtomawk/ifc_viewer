@@ -120,15 +120,11 @@ impl Application {
         if resp.drag_stopped() && let Some((id, fin, p)) = self.poignee_axe.take() {
             let saisie_valide = self.dessin2d.saisie.is_empty() || self.dessin2d.saisie.replace(',', ".").parse::<f64>().is_ok_and(|v| v.is_finite() && v > 0.0);
             self.terminer_edition_axe();
-            let fixe = axe.as_ref().map(|(_, a, b, _, _)| if fin { *a } else { *b });
             if !saisie_valide { self.error = Some("Saisissez une longueur positive et finie.".into()); }
             else {
                 match self.deplacer_extremite_selection(&id,fin,p) {
                     Ok(nom)=>{
-                        if let Some(fixe) = fixe {
-                            let longueur = (p[0] - fixe[0]).hypot(p[1] - fixe[1]) / modele::unite::unite().facteur();
-                            self.cote_axe = Some((id, fin, noyau::nombres::format_real(longueur)));
-                        }
+                        self.cote_axe = Some((id, fin));
                         self.status=format!("Longueur {nom} modifiée — cliquer la cote pour saisir une longueur.");
                     },
                     Err(e)=>self.error=Some(e),

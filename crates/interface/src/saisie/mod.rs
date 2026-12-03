@@ -1,5 +1,6 @@
 //! Interaction commune aux outils : accrochage, repérage, saisie clavier et en plan, sélection, poignées d'annotation.
 pub(crate) mod accrochage;
+mod cotes_murs;
 pub(crate) mod segments_vue;
 pub(crate) mod moteur_accrochage;
 pub(crate) mod reperage;

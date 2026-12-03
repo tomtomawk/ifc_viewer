@@ -619,8 +619,8 @@ pub struct Application {
     /// extrémité (true : fin) et position courante (mm).
     poignee_axe: Option<(String, bool, [f64; 2])>,
     poignee_annotation: Option<crate::saisie::poignees_annotation::GlissementAnnotation>,
-    /// Dernière poignée déplacée et cote modifiable de sa ligne d'implantation.
-    cote_axe: Option<(String, bool, String)>,
+    /// Dernière poignée déplacée, utilisée pour appliquer la cote d’implantation.
+    cote_axe: Option<(String, bool)>,
     /// Dernier mur courbe modifié : poignée, rayon et longueur d'arc éditables.
     cote_arc: Option<(String, usize, String, String)>,
     gestion_contextes: Option<crate::projet::gestion_contextes::GestionContextes>,
