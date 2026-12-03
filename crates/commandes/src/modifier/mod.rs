@@ -3,7 +3,7 @@
 //! reproduire) dans `composees`, transformation affine dans `transformations`.
 pub mod alignement;
 pub mod composees;
-mod conge;
+pub mod conge;
 pub mod copier;
 pub mod presse_papiers;
 mod scinder_surface;
@@ -106,7 +106,8 @@ impl ExecutionModifier for Projet {
                 self.deplacer_extremite_ajustable(&reference, fin_reference, point)?;
                 Ok(vec![id, reference])
             }
-            Commande::CongeMurs { murs, fins, rayon } => conge::executer(self, murs, fins, rayon),
+            Commande::CongeMurs { murs, fins, rayon } => conge::executer(self, murs, fins, rayon, None),
+            Commande::RayonCongeMur { id, rayon } => conge::redimensionner(self, &id, rayon),
             Commande::Ajuster { id, reference, fin, ligne } => {
                 if id == reference && ligne.is_none() { return Err("Choisissez un mur différent de la limite.".into()); }
                 let ligne = match ligne {

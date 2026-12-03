@@ -167,6 +167,7 @@ impl ExecutionInterne for Projet {
             | Commande::ModifierTrajectoireMur { .. }
             | Commande::AjusterAngle { .. }
             | Commande::CongeMurs { .. }
+            | Commande::RayonCongeMur { .. }
             | Commande::Ajuster { .. }
             | Commande::Deplacer { .. }
             | Commande::Tourner { .. }

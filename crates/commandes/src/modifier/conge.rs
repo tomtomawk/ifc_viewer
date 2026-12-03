@@ -1,6 +1,7 @@
 use crate::socle::interne::*;
 use modele::murs::assemblage::{Reference, decaler_axe};
-use modele::volumes::solides::hote;
+use modele::volumes::solides::{hote, repere};
+use noyau::conge::{Coin, tangent};
 
 fn mur_et_type<'a>(p: &'a Projet, id: &str) -> Result<(&'a Mur, &'a TypeCompose), String> {
     let (mur, type_mur) = if let Some(a) = p.assemblage(id) {
@@ -31,40 +32,83 @@ fn mur_et_type<'a>(p: &'a Projet, id: &str) -> Result<(&'a Mur, &'a TypeCompose)
     Ok((mur, type_mur))
 }
 
-/// Chaque droite est orientée de son extrémité fixe vers celle à modifier.
-fn arc_tangent([a, b]: [DVec2; 2], [c, d]: [DVec2; 2], rayon: f64) -> Result<Axe, String> {
-    let u = (a - b)
-        .try_normalize()
-        .ok_or("Premier mur de longueur nulle.")?;
-    let v = (c - d)
-        .try_normalize()
-        .ok_or("Second mur de longueur nulle.")?;
-    let croix = u.perp_dot(v);
-    if croix.abs() < 1e-8 {
-        return Err("Les murs parallèles ne forment pas de congé.".into());
-    }
-    let coin = a + u * ((c - a).perp_dot(v) / croix);
-    // R / tan(demi-angle entre les deux parties conservées).
-    let retrait = rayon * (1.0 + u.dot(v)) / croix.abs();
-    let debut = coin + u * retrait;
-    let fin = coin + v * retrait;
-    let direct = croix < 0.0;
-    let centre = debut + u.perp() * (rayon * croix.signum());
-    let arc = Axe::Arc {
-        debut: debut.to_array(),
-        fin: fin.to_array(),
-        centre: centre.to_array(),
+/// Retrouve un raccord de deux murs aux extrémités d'un arc, sur leur axe à mi-épaisseur.
+pub fn appuis(p: &Projet, id: &str) -> Option<([String; 2], [bool; 2], Coin)> {
+    let (axe, epaisseur, _) = hote(p, id).ok()?;
+    let Axe::Arc {
+        debut,
+        fin,
+        centre,
         direct,
+    } = axe
+    else {
+        return None;
     };
-    if !centre.is_finite()
-        || (a - debut).dot(u) < 1.0
-        || (c - fin).dot(v) < 1.0
-        || !arc.longueur().is_finite()
-        || arc.longueur() < 1.0
-    {
-        return Err("Ce rayon ne tient pas entre les deux extrémités conservées.".into());
-    }
-    Ok(arc)
+    let [a, b, o] = [debut, fin, centre].map(DVec2::from_array);
+    let z = p.trajectoire_justification(id)?.1;
+    let sens = if direct { 1.0 } else { -1.0 };
+    let type_mur = |id: &str| mur_et_type(p, id).ok().map(|(_, t)| t.id.as_str());
+    let type_arc = p.assemblage(id).map(|a| a.type_mur.as_str()).or_else(|| {
+        p.murs
+            .iter()
+            .find(|m| m.id == id && m.assemblage.is_none())
+            .map(|m| m.type_mur.as_str())
+    })?;
+    let chercher =
+        |bout: DVec2, cote: usize| {
+            let mut vus = HashSet::new();
+            let radial = (bout - o).normalize();
+            let mut candidats =
+                p.murs.iter().filter_map(|m| {
+                    let Axe::Droit { debut, fin } = m.axe else {
+                        return None;
+                    };
+                    let [a, b] = [debut, fin].map(DVec2::from_array);
+                    // Les extrémités des couches sont dans le même plan de coupe que l'axe du mur.
+                    let pres = |p: DVec2| {
+                        let d = p - bout;
+                        d.length() <= epaisseur / 2.0 + 0.004 && d.perp_dot(radial).abs() <= 0.004
+                    };
+                    if !pres(a) && !pres(b) {
+                        return None;
+                    }
+                    let autre = m.assemblage.as_deref().unwrap_or(&m.id);
+                    if autre == id
+                        || !vus.insert(autre)
+                        || type_mur(autre) != Some(type_arc)
+                        || (p.altitude_ajustable(autre)? - z).abs() >= 0.001
+                    {
+                        return None;
+                    }
+                    let (Axe::Droit { debut, fin }, _, _) = hote(p, autre).ok()? else {
+                        return None;
+                    };
+                    let [a, b] = [debut, fin].map(DVec2::from_array);
+                    let cote_fin = b.distance(bout) <= 0.004;
+                    let [fixe, contact] = if cote_fin { [a, b] } else { [b, a] };
+                    let direction = if cote == 0 {
+                        contact - fixe
+                    } else {
+                        fixe - contact
+                    };
+                    (contact.distance(bout) <= 0.004 && tangent(direction, bout - o, sens))
+                        .then_some((autre, cote_fin, [fixe, contact]))
+                });
+            let appui = candidats.next()?;
+            candidats.next().is_none().then_some(appui)
+        };
+    let (a_id, a_fin, a_points) = chercher(a, 0)?;
+    let (b_id, b_fin, b_points) = chercher(b, 1)?;
+    Some((
+        [a_id.into(), b_id.into()],
+        [a_fin, b_fin],
+        Coin::nouveau(a_points, b_points).ok()?,
+    ))
+}
+
+pub(super) fn redimensionner(p: &mut Projet, id: &str, rayon: f64) -> Result<Vec<String>, String> {
+    let (murs, fins, _) = appuis(p, id).ok_or("Deux murs tangents au congé sont requis.")?;
+    executer(p, murs, fins, rayon, Some(id))
 }
 
 pub(super) fn executer(
@@ -72,6 +116,7 @@ pub(super) fn executer(
     murs: [String; 2],
     fins: [bool; 2],
     rayon: f64,
+    existant: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let [a, b] = murs.each_ref();
     if a == b {
@@ -112,15 +157,14 @@ pub(super) fn executer(
         };
         extremites[i] = if fins[i] { [debut, fin] } else { [fin, debut] }.map(DVec2::from_array);
     }
-    let Axe::Arc {
+    let noyau::conge::Conge {
         debut,
         fin,
         centre,
-        direct,
-    } = arc_tangent(extremites[0], extremites[1], rayon)?
-    else {
-        unreachable!("Le raccord est un arc");
-    };
+        balayage,
+    } = Coin::nouveau(extremites[0], extremites[1])?.arc(rayon)?;
+    let [debut, fin, centre] = [debut, fin, centre].map(|p| p.to_array());
+    let direct = balayage > 0.0;
     let epaisseur = ta.epaisseur();
     let implantations = murs.each_ref().map(|id| {
         ta.decalage_reference(p.implantations.get(id).copied().unwrap_or(Reference::Axe))
@@ -194,6 +238,47 @@ pub(super) fn executer(
     if rayon_interieur.longueur() < 1.0 {
         return Err("La face intérieure du congé doit mesurer au moins 1 mm.".into());
     }
+    if let Some(id) = existant {
+        let dependances = p.dependances(&[id.into()])?;
+        if p.ouvertures.iter().any(|o| dependances.contains(&o.id))
+            || p.modenatures.iter().any(|m| dependances.contains(&m.id))
+            || p.garde_corps.iter().any(|g| dependances.contains(&g.id))
+        {
+            return Err("Le congé héberge un élément : son rayon ne peut pas être modifié.".into());
+        }
+        let ancien = hote(p, id)?.0;
+        if let (
+            Axe::Arc {
+                direct: ancien_sens,
+                ..
+            },
+            Axe::Arc {
+                debut,
+                fin,
+                centre,
+                direct,
+            },
+        ) = (ancien, nouveau.axe)
+            && ancien_sens != direct
+        {
+            nouveau.axe = Axe::Arc {
+                debut: fin,
+                fin: debut,
+                centre,
+                direct: !direct,
+            };
+        }
+        let reference = p.implantations.get(id).copied().unwrap_or(Reference::Axe);
+        let decalage = p
+            .type_mur(&nouveau.type_mur)
+            .ok_or("Type du mur absent.")?
+            .decalage_reference(reference);
+        let axe = decaler_axe(&nouveau.axe, decalage);
+        let longueur = axe.longueur();
+        let points = [0.0, longueur * 0.5, longueur].map(|s| repere(&axe, s).0.to_array());
+        p.modifier_trajectoire_courbe(id, points)?;
+        return Ok(murs.into_iter().chain([id.into()]).collect());
+    }
     nouveau.id = crate::socle::execution::identite(p, "mur");
     nouveau.nom = "Congé".into();
     nouveau.assemblage = None;
@@ -247,6 +332,14 @@ mod tests {
         let (q, ids) = raccord(&p, &murs, 600.).unwrap();
         let couches = q.couches_assemblage(&ids[2]);
         assert_eq!(couches.len(), t.couches.len());
+        assert!(appuis(&q, &ids[2]).is_some());
+        assert!(
+            q.executer(Commande::RayonCongeMur {
+                id: ids[2].clone(),
+                rayon: 900.
+            })
+            .is_ok()
+        );
         let (axe, _, _) = hote(&q, &ids[2]).unwrap();
         let Axe::Arc { debut, centre, .. } = axe else {
             panic!("Arc attendu")
@@ -307,5 +400,54 @@ mod tests {
                 direct: true
             }
         );
+    }
+
+    #[test]
+    fn redimensionner_deplace_le_centre_et_conserve_la_tangence() {
+        let mut p = Projet::nouveau("Congé");
+        let param = ParametresMur::default();
+        let murs = [
+            p.ajouter_mur([0., 0.], [4000., 0.], &param).unwrap(),
+            p.ajouter_mur([4000., 0.], [4000., 3000.], &param).unwrap(),
+        ];
+        let (p, ids) = raccord(&p, &murs, 500.).unwrap();
+        let id = ids[2].clone();
+        let (q, _) = p
+            .executer(Commande::RayonCongeMur {
+                id: id.clone(),
+                rayon: 800.,
+            })
+            .unwrap();
+        assert_eq!(p.murs.len(), q.murs.len());
+        assert_eq!(
+            hote(&q, &id).unwrap().0,
+            Axe::Arc {
+                debut: [3200., 0.],
+                fin: [4000., 800.],
+                centre: [3200., 800.],
+                direct: true,
+            }
+        );
+        assert_eq!(
+            hote(&q, &murs[0]).unwrap().0,
+            Axe::Droit {
+                debut: [0., 0.],
+                fin: [3200., 0.]
+            }
+        );
+        assert_eq!(
+            hote(&q, &murs[1]).unwrap().0,
+            Axe::Droit {
+                debut: [4000., 800.],
+                fin: [4000., 3000.]
+            }
+        );
+        let (r, _) = q
+            .executer(Commande::RayonCongeMur {
+                id: id.clone(),
+                rayon: 500.,
+            })
+            .unwrap();
+        assert_eq!(hote(&r, &id).unwrap().0, hote(&p, &id).unwrap().0);
     }
 }

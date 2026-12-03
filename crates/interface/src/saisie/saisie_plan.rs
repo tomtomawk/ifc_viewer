@@ -56,21 +56,22 @@ impl Application {
 
     /// Crée une dalle de contour `pts` (mm) dans le projet natif et la sélectionne.
     pub(crate) fn creer_dalle(&mut self, pts: &[[f64; 2]], parametres: &modele::creation::ParametresDalle) {
-        self.creer_dalle_contours(&[pts.to_vec()], parametres);
+        if let Err(e) = self.creer_dalle_contours(&[pts.to_vec()], parametres, Vec::new()) { self.error = Some(e); }
     }
 
     /// Crée une dalle de plusieurs contours (parties et trémies) et la sélectionne.
-    pub(crate) fn creer_dalle_contours(&mut self, contours: &[Vec<[f64; 2]>], parametres: &modele::creation::ParametresDalle) {
-        let Some((projet, _)) = &self.natif else { return };
+    pub(crate) fn creer_dalle_contours(&mut self, contours: &[Vec<[f64; 2]>], parametres: &modele::creation::ParametresDalle, croquis: Vec<modele::elements::croquis_dalle::CroquisContour>) -> Result<(), String> {
+        let (projet, _) = self.natif.as_ref().ok_or("Aucun projet natif.")?;
         let mut projet = projet.clone();
-        match projet.ajouter_dalle_contours(contours, parametres).and_then(|id| self.appliquer_projet(projet).map(|_| id)) {
-            Ok(id) => {
-                self.selected = Some(modele::identifiants::id_natif("dalle", &id));
-                self.reveal = self.selected;
-                self.status = "Dalle créée — Ctrl+S pour enregistrer.".into();
-            }
-            Err(e) => self.error = Some(e),
-        }
+        let id = projet.ajouter_dalle_contours(contours, parametres)?;
+        let dalle = projet.dalles.iter_mut().find(|d| d.id == id).ok_or("Dalle introuvable.")?;
+        dalle.croquis = croquis;
+        dalle.verifier_croquis()?;
+        self.appliquer_projet(projet)?;
+        self.selected = Some(modele::identifiants::id_natif("dalle", &id));
+        self.reveal = self.selected;
+        self.status = "Dalle créée — Ctrl+S pour enregistrer.".into();
+        Ok(())
     }
 
     /// Altitude (mm) du plan de tracé d'une vue native : niveau du plan ouvert, sinon le

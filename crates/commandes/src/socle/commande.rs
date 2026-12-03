@@ -124,6 +124,7 @@ pub enum Commande {
     AjusterAngle { id: String, reference: String, fin: bool, fin_reference: bool },
     /// Raccord tangent entre deux murs droits. Le rayon est mesuré à mi-épaisseur (mm).
     CongeMurs { murs: [String; 2], fins: [bool; 2], rayon: f64 },
+    RayonCongeMur { id: String, rayon: f64 },
     ModifierTrajectoireMur {id:String,points:[[f64;2];3]},
     InverserMur { id: String },
     ActualiserType {
@@ -210,6 +211,8 @@ pub enum Commande {
     Contour {
         id: String,
         contours: Vec<Vec<[f64; 2]>>,
+        #[serde(default)]
+        croquis: Vec<modele::elements::croquis_dalle::CroquisContour>,
     },
     Tremie {
         id: String,

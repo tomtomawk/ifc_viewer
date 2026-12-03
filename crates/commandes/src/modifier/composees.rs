@@ -245,6 +245,7 @@ impl ModificationInterne for Projet {
         let d = self.dalles.iter_mut().find(|d| d.id == cible).ok_or("Dalle introuvable.")?;
         let contour = d.contours.first_mut().ok_or("Dalle sans contour.")?;
         *contour = decaler_polygone(contour, distance).ok_or("Décaler : contour dégénéré après décalage.")?;
+        if let Some(c) = d.croquis.first_mut() { c.points = contour.clone(); c.courbures.clear(); }
         Ok(vec![cible])
     }
 

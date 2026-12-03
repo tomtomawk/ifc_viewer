@@ -1,5 +1,6 @@
 //! Éléments hors murs : escaliers, terrain, cadrage, dalles et toits en pente.
 pub mod cadrage;
+pub mod croquis_dalle;
 pub mod generateur_vegetal;
 pub mod dessin_vegetal;
 pub mod composant;

@@ -267,7 +267,7 @@ impl ExecutionModeliser for Projet {
                 self.completer_materiaux();
                 Ok(vec![a.id])
             }
-            Commande::Contour { id, contours } => {
+            Commande::Contour { id, contours, croquis } => {
                 if contours.is_empty() {
                     return Err("Contour vide.".into());
                 }
@@ -287,6 +287,7 @@ impl ExecutionModeliser for Projet {
                     .iter_mut()
                     .find(|d| d.id == id)
                     .ok_or("Dalle absente.")?;
+                if !croquis.is_empty() || d.contours != contours { d.croquis = croquis; }
                 if d.contours != contours {
                     let pentes: Vec<Vec<Option<f64>>> = contours.iter().map(|c| {
                         (0..c.len()).map(|i| {
@@ -346,6 +347,9 @@ impl ExecutionModeliser for Projet {
                     {
                         return Err("La trémie touche ou recouvre un contour existant.".into());
                     }
+                }
+                if !d.croquis.is_empty() {
+                    d.croquis.push(modele::elements::croquis_dalle::CroquisContour { points: c.clone(), courbures: Vec::new() });
                 }
                 d.contours.push(c);
                 Ok(vec![id])

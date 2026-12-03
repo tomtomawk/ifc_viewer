@@ -189,6 +189,7 @@ impl Projet {
             for c in &d.contours {
                 creation::contour_valide(c)?;
             }
+            d.verifier_croquis()?;
             pente::verifier_forme(d)?;
             if d.pentes
                 .iter()

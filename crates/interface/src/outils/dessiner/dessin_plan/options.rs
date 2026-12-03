@@ -95,6 +95,7 @@ impl Application {
             (choisir_selection, forme_choisie) = boutons_trace(ui, selection && !suivre, commande, outil_enfonce, formes_usage(usage), raison_forme);
             if usage == Usage::Poutre { self.options_poutre(ui); }
             if decaler { self.champ_distance_decalage(ui); }
+            self.options_conge_contour(ui, usage);
             if profil {
                 ui.separator();
                 reinitialiser = ui.button("Réinitialiser le profil").on_hover_text("Rendre au mur son rectangle d'origine (base et haut)").clicked();

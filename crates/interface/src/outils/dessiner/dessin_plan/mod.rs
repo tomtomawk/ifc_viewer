@@ -10,6 +10,7 @@ mod options;
 pub(crate) use options::boutons_trace;
 mod commandes_contour;
 mod courbures;
+mod conge_contour;
 mod suivre_trait;
 mod palettes;
 mod poignees_contour;
@@ -670,7 +671,7 @@ impl Application {
         if ids.len() != 1 { self.status = "Sélectionnez un élément à modifier.".into(); return; }
         let mut element = None;
         let (altitude, contours, annotation) = if let Some(d) = p.dalles.iter().find(|d| d.id == ids[0]) {
-            (p.niveau(&d.niveau).map_or(0.0, |n| n.altitude) + d.decalage, d.contours.clone(), None)
+            (p.niveau(&d.niveau).map_or(0.0, |n| n.altitude) + d.decalage, if d.croquis.is_empty() { d.contours.clone() } else { d.croquis.iter().map(|c| c.points.clone()).collect() }, None)
         } else if let Some(g) = p.garde_corps.iter().find(|g| g.id == ids[0]) {
             if matches!(g.hote, Some(modele::elements::garde_corps_hote::HoteGardeCorps::Escalier { .. })) { self.status = "Ce garde-corps suit son escalier : modifiez l'escalier.".into(); return; }
             element = Some(ElementTrace::GardeCorps);
@@ -693,7 +694,7 @@ impl Application {
         let fermees = vec![!ouvert && annotation.as_ref().is_none_or(|a| matches!(&a.forme, AnnotationForme::Polyligne { fermee: true, .. })); contours.len()];
         self.dessin2d.courbures = match annotation.as_ref().map(|a| &a.forme) {
             Some(AnnotationForme::Polyligne { courbures, .. }) => vec![courbures.clone()],
-            _ => Vec::new(),
+            _ => p.dalles.iter().find(|d| d.id == ids[0]).map_or_else(Vec::new, |d| d.croquis.iter().map(|c| c.courbures.clone()).collect()),
         };
         self.dessin2d.dalle = contours;
         self.dessin2d.geoms = None;
@@ -736,7 +737,7 @@ impl Application {
             _ => None,
         };
         // arête d'origine de l'élément : mêmes extrémités, comme à la validation du contour
-        let reglable = dalle.as_ref().is_some_and(|d| d.sorte.aretes_reglables());
+        let reglable = dalle.as_ref().is_some_and(|d| d.croquis.is_empty() && d.sorte.aretes_reglables());
         // (terre-plein dont les contours gardent leurs sommets : l'arête de même rang)
         let memes_aretes = dalle.as_ref().is_some_and(|d| d.sorte.talus() && d.contours.len() == self.dessin2d.dalle.len() && d.contours.iter().zip(&self.dessin2d.dalle).all(|(x, y)| x.len() == y.len()));
         let arete = if memes_aretes { Some((c, i)) } else {

@@ -933,6 +933,8 @@ pub struct Dalle {
     pub decalage: f64,
     /// Contours dans le plan (mm) : extérieurs et trous, règle pair-impair.
     pub contours: Vec<Vec<[f64; 2]>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub croquis: Vec<elements::croquis_dalle::CroquisContour>,
     /// Pente (degrés) des arêtes qui la définissent, en regard des sommets de `contours` :
     /// `pentes[c][k]` pour l'arête du sommet k au suivant. Vide : élément plan.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

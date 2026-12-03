@@ -410,6 +410,14 @@ d'ouverture libre est `libre` ; l'ancien nom `baie` n'est plus accepté.
   Les murs doivent partager leur type, leurs limites et leur contexte. Pour un
   type composé asymétrique, raccorder une fin à un début pour faire coïncider les
   couches. Une baie qui empiète sur la partie coupée empêche le raccord.
+  Pour redimensionner un congé, sélectionner le mur courbe puis glisser une poignée
+  ou saisir sa cote de rayon. Le centre et les points de tangence se déplacent
+  ensemble sur les deux murs droits.
+- **Congé dans un tracé** : ouvrir **Modifier le tracé** sur une polyligne, une zone
+  remplie ou une dalle, un sol, un plafond ou une toiture sans pente. Sélectionner
+  un sommet entre deux traits droits, saisir le rayon et cliquer **Créer le congé**.
+  Pour reprendre un congé, sélectionner son arc et cliquer **Redimensionner le congé**
+  après avoir saisi le rayon. Valider le tracé pour appliquer l’opération.
 - **Navigation des vues de famille** (toutes catégories) : mêmes gestes que les vues
   de projet — molette pour zoomer vers le curseur, bouton central maintenu pour
   déplacer la vue, double-clic central (ou F, ou Cadrer dans la barre de vue) pour
@@ -935,7 +943,10 @@ identifiant existant = modification.
 
 `conge_murs` prend `murs` (deux identifiants de murs ou d’assemblages), `fins`
 (deux booléens, `true` pour modifier la fin, `false` pour modifier le début)
-et `rayon` (en millimètres, au milieu de l’épaisseur).
+et `rayon` (en millimètres, au milieu de l’épaisseur). `rayon_conge_mur` prend
+l’identifiant `id` du mur courbe et le nouveau `rayon`. Pour une dalle plane,
+`contour` accepte un `croquis` facultatif avec les sommets et courbures
+correspondant aux contours développés.
 
 Sans fenêtre, les mêmes documents peuvent être traités en ligne de commande :
 

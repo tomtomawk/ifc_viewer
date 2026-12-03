@@ -124,6 +124,7 @@ pub(super) fn executer(
         for (i, contours) in decouper(&source.contours, trace)?.into_iter().enumerate() {
             let mut d = source.clone();
             d.contours = contours;
+            d.croquis.clear();
             d.pentes.clear();
             d.remblais.clear();
             if i == 0 {

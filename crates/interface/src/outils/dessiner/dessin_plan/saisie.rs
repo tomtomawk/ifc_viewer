@@ -528,16 +528,18 @@ impl Application {
             self.enregistrer_formes(formes);
             if self.dessin2d.message.is_some() { return; }
         } else if surface && valider && let Some(id) = self.dessin2d.edition_contour.as_ref().filter(|e| e.creation.is_none()).map(|e| e.id.clone()) {
-            let contours = self.dessin2d.dalle.clone();
-            if let Err(e) = self.executer_bim(Commande::Contour { id, contours }) {
+            let resultat = self.dessin2d.croquis_horizontaux().and_then(|(contours, croquis)| self.executer_bim(Commande::Contour { id, contours, croquis }));
+            if let Err(e) = resultat {
                 self.dessin2d.message = Some(e);
                 return;
             }
             self.status = "Contour modifié — Ctrl+S pour enregistrer.".into();
         } else if surface && valider {
-            let contours = std::mem::take(&mut self.dessin2d.dalle);
-            if let (false, Some(parametres)) = (contours.is_empty(), self.ruban_edition.dalle_active()) {
-                self.creer_dalle_contours(&contours, &parametres);
+            if let (false, Some(parametres)) = (self.dessin2d.dalle.is_empty(), self.ruban_edition.dalle_active())
+                && let Err(e) = self.dessin2d.croquis_horizontaux().and_then(|(contours, croquis)| self.creer_dalle_contours(&contours, &parametres, croquis))
+            {
+                self.dessin2d.message = Some(e);
+                return;
             }
         }
         self.dessin2d.vider_contours();

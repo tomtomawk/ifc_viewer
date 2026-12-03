@@ -364,6 +364,10 @@ impl Transformation for Projet {
                     }
                     if miroir { c.reverse(); }
                 }
+                for c in &mut d.croquis {
+                    c.points.iter_mut().for_each(|p| *p = point(*p));
+                    if miroir { c.courbures.iter_mut().for_each(|k| *k = -*k); }
+                }
                 d.decalage += dz;
             }
         }

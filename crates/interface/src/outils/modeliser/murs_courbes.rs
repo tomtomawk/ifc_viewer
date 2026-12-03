@@ -1,7 +1,7 @@
 //! Ligne de contrôle et poignées des murs courbes, sur leur implantation réelle.
 use crate::*;
 use glam::DVec2;
-use modele::Axe;
+use modele::{Axe, Projet};
 
 fn points_controle(axe:Axe)->Option<[DVec2;3]> {
     let Axe::Arc{debut,fin,centre,direct}=axe else {return None};
@@ -53,6 +53,46 @@ fn ajuster_arc(axe: Axe, poignee: usize, curseur: DVec2, valeur: Option<f64>) ->
     Ok([depart, depart + sens * balayage * 0.5, depart + sens * balayage].map(|a| centre + DVec2::from_angle(a) * nouveau_rayon))
 }
 
+fn ajuster_mur(p: &Projet, id: &str, axe: Axe, poignee: usize, curseur: DVec2, valeur: Option<f64>) -> Result<[DVec2; 3], String> {
+    let Some((_, _, coin)) = commandes::conge::appuis(p, id) else {
+        return ajuster_arc(axe, poignee, curseur, valeur);
+    };
+    let (axe_milieu, epaisseur, _) = modele::volumes::solides::hote(p, id)?;
+    let Axe::Arc { debut, centre, .. } = axe_milieu else { return Err("Congé introuvable.".into()) };
+    let ancien_rayon = DVec2::from_array(debut).distance(DVec2::from_array(centre));
+    let points = points_controle(axe).ok_or("Arc introuvable.")?;
+    let points_milieu = points_controle(axe_milieu).ok_or("Arc introuvable.")?;
+    let radial = (points_milieu[poignee] - DVec2::from_array(centre)).normalize();
+    let ecart = (points[poignee] - points_milieu[poignee]).dot(radial);
+    let rayon = match (poignee, valeur) {
+        (1, Some(valeur)) => valeur - ecart,
+        (_, Some(valeur)) => coin.rayon_pour_longueur(valeur) - ecart,
+        (_, None) => coin.rayon_au_point(points_milieu[poignee], ancien_rayon, curseur - radial * ecart),
+    };
+    if rayon - epaisseur / 2.0 < 1.0 {
+        return Err("Le rayon doit dépasser la demi-épaisseur du mur d’au moins 1 mm.".into());
+    }
+    let arc = coin.arc(rayon)?;
+    let Axe::Arc { direct, .. } = axe else { return Err("Arc introuvable.".into()) };
+    let ref_axe = Axe::Arc { debut: arc.debut.to_array(), fin: arc.fin.to_array(), centre: arc.centre.to_array(), direct };
+    let ref_axe = modele::murs::assemblage::decaler_axe(&ref_axe, if direct { -ecart } else { ecart });
+    points_controle(ref_axe).ok_or_else(|| "Rayon de congé non valide.".into())
+}
+
+fn commande_arc(p: &Projet, id: String, points: [DVec2; 3]) -> Result<commandes::Commande, String> {
+    if commandes::conge::appuis(p, &id).is_some() {
+        let (axe, _, _) = modele::volumes::solides::hote(p, &id)?;
+        let (reference, _) = p.trajectoire_justification(&id).ok_or("Implantation du congé introuvable.")?;
+        let rayon = |axe| match axe {
+            Axe::Arc { debut, centre, .. } => DVec2::from_array(debut).distance(DVec2::from_array(centre)),
+            _ => 0.0,
+        };
+        let (_, r, _, _) = noyau::forme2d::arc_3_points(points[0], points[1], points[2]).ok_or("Rayon du congé non valide.")?;
+        return Ok(commandes::Commande::RayonCongeMur { id, rayon: r + rayon(axe) - rayon(reference) });
+    }
+    Ok(commandes::Commande::ModifierTrajectoireMur { id, points: points.map(|p| p.to_array()) })
+}
+
 impl Application {
     pub(crate) fn arc_mur_selection(&self)->Option<(String,[DVec2;3],f64)> {
         let ids=self.selection_bim();if ids.len()!=1 {return None;}
@@ -88,8 +128,8 @@ impl Application {
             self.dessin2d.saisie = saisie;
             let valeur = self.dessin2d.saisie.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).map(|v| v * modele::unite::unite().facteur());
             let axe = self.natif.as_ref().and_then(|(p,_)|p.trajectoire_justification(&id)).map(|(axe,_)|axe);
-            if let (Some(axe), Some(position), Some((_, _, pts))) = (axe, position, &mut self.dessin2d.arc_glisse) {
-                match ajuster_arc(axe, i, DVec2::from_array(position), valeur) {
+            if let (Some((p, _)), Some(axe), Some(position), Some((_, _, pts))) = (&self.natif, axe, position, &mut self.dessin2d.arc_glisse) {
+                match ajuster_mur(p, &id, axe, i, DVec2::from_array(position), valeur) {
                     Ok(nouveaux) => *pts = nouveaux,
                     Err(e) => erreur_position = Some(e),
                 }
@@ -98,11 +138,12 @@ impl Application {
         if resp.drag_stopped_by(PointerButton::Primary)
             && let Some((id,i,pts))=self.dessin2d.arc_glisse.take() {
                 let valeur = if self.dessin2d.saisie.is_empty() { None } else { self.dessin2d.saisie.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).map(|v| v * modele::unite::unite().facteur()) };
-                let valide = if self.dessin2d.saisie.is_empty() { true } else if let (Some(valeur), Some((axe,_))) = (valeur, self.natif.as_ref().and_then(|(p,_)|p.trajectoire_justification(&id))) { ajuster_arc(axe,i,pts[i],Some(valeur)).is_ok() } else { false };
+                let valide = if self.dessin2d.saisie.is_empty() { true } else if let (Some(valeur), Some((p, _))) = (valeur, self.natif.as_ref()) { p.trajectoire_justification(&id).is_some_and(|(axe, _)| ajuster_mur(p,&id,axe,i,pts[i],Some(valeur)).is_ok()) } else { false };
                 self.terminer_edition_axe();
                 if let Some(e) = erreur_position { self.error = Some(e); return actif; }
                 if !valide {self.error=Some("Saisissez une valeur positive et finie.".into());return actif;}
-                match self.executer_bim(commandes::Commande::ModifierTrajectoireMur{id:id.clone(),points:pts.map(|p|p.to_array())}) {
+                let Some((p, _)) = &self.natif else { return actif };
+                match commande_arc(p, id.clone(), pts).and_then(|c| self.executer_bim(c)) {
                     Ok(_)=>{
                         if let Some((_,r,_,s))=noyau::forme2d::arc_3_points(pts[0],pts[1],pts[2]) {
                             let facteur=modele::unite::unite().facteur();
@@ -150,7 +191,8 @@ impl Application {
                     if let Some(e) = self.ecran_plan(rect, points[*poignee].to_array(), z) {
                         let unite = modele::unite::unite();
                         let (nom, valeur) = if *poignee == 1 && self.dessin2d.saisie.is_empty() {
-                            ("Flèche", points[1].distance((points[0] + points[2]) * 0.5))
+                            if commandes::conge::appuis(p, id).is_some() { ("Rayon", r) }
+                            else { ("Flèche", points[1].distance((points[0] + points[2]) * 0.5)) }
                         } else if *poignee == 1 { ("Rayon", r) } else { ("Longueur d'arc", r * s.abs()) };
                         let texte = if self.dessin2d.saisie.is_empty() { unite.afficher(valeur) } else { format!("{}▏{}", self.dessin2d.saisie, unite.suffixe()) };
                         let g = painter.layout_no_wrap(format!("{nom} : {texte}"), egui::FontId::proportional(13.0), Color32::from_gray(30));
@@ -178,8 +220,9 @@ impl Application {
         if let Some((id, axe, poignee, texte)) = modifier {
             let valeur = texte.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).map(|v| v * modele::unite::unite().facteur());
             let resultat = valeur.ok_or_else(|| "Saisissez une valeur positive et finie.".to_string())
-                .and_then(|valeur| ajuster_arc(axe, poignee, DVec2::ZERO, Some(valeur)))
-                .and_then(|points| self.executer_bim(commandes::Commande::ModifierTrajectoireMur { id: id.clone(), points: points.map(|p|p.to_array()) }));
+                .and_then(|valeur| ajuster_mur(p, &id, axe, poignee, DVec2::ZERO, Some(valeur)))
+                .and_then(|points| commande_arc(p, id.clone(), points))
+                .and_then(|commande| self.executer_bim(commande));
             match resultat {
                 Ok(_) => {
                     if let Some((axe, _)) = self.natif.as_ref().and_then(|(p,_)|p.trajectoire_justification(&id))

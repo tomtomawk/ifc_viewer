@@ -513,7 +513,7 @@ impl Projet {
             decalage: p.decalage,
             pentes: p.pente.map(|a| contours.iter().map(|c| vec![Some(a); c.len()]).collect()).unwrap_or_default(),
             talus_dessus: false, remblais: Vec::new(), type_remblai: None,
-            contours,
+            contours, croquis: Vec::new(),
             origine: None,
         });
         self.completer_materiaux();

@@ -7,7 +7,7 @@ mod modeliser;
 mod modifier;
 mod socle;
 pub use annoter::cotes::piloter_cote;
-pub use modifier::alignement;
+pub use modifier::{alignement, conge};
 pub use modifier::composees::{Modification, decaler_polygone};
 pub use modifier::presse_papiers::copier_selection;
 pub use modeliser::fusion::coller_selection;
