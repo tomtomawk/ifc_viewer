@@ -55,6 +55,7 @@ impl Application {
             geoms: self.geoms_trace(),
             droites: Vec::new(),
         };
+        let mur = self.mode_mur_cote_ronde();
         let visee = Visee {
             tol,
             precedent,
@@ -66,9 +67,39 @@ impl Application {
             guides_locaux,
             saisie: &self.dessin2d.saisie,
             facteur: modele::unite::unite().facteur(),
-            pas: 10.0,
+            pas: if mur.is_some() { 0.0 } else { 10.0 },
+            rectangle_libre: mur == Some(OutilDessin::Rectangle),
         };
         viser(&mut self.dessin2d.reperage, &source, c, &visee)
+    }
+
+    fn mode_mur_cote_ronde(&self) -> Option<OutilDessin> {
+        match self.usage_dessin() {
+            Some((Usage::Mur, outil @ (OutilDessin::Ligne | OutilDessin::Rectangle))) => Some(outil),
+            _ => None,
+        }
+    }
+
+    /// Sur le clic de création, arrondit le tracé libre à partir de son dernier point.
+    /// Les ancrages exacts (y compris les alignements sur une référence distante) et
+    /// les valeurs tapées gardent leur point.
+    pub(super) fn point_pose_dessin(&self) -> Option<DVec2> {
+        let (point, accroche) = self.dessin2d.point?;
+        if !self.dessin2d.saisie.is_empty()
+            || !matches!(accroche, Accroche::Libre | Accroche::Polaire(_) | Accroche::Ortho)
+        {
+            return Some(point);
+        }
+        let debut = self.dessin2d.trace.as_ref().and_then(Trace::precedent);
+        let (Some(debut), Some(outil)) = (debut, self.mode_mur_cote_ronde()) else {
+            return Some(point);
+        };
+        if accroche == Accroche::Ortho && self.dessin2d.reperage.guides.iter().any(|(a, d)| {
+            (point - *a).perp_dot(*d).abs() < 1e-6 && (debut - *a).perp_dot(*d).abs() > 1e-6
+        }) {
+            return Some(point);
+        }
+        Some(arrondir_pose_mur(debut, point, outil, self.angle_axes_plan()))
     }
 
     /// Géométries d'accrochage. Annotation : dessins de la vue et, en plan, murs (contours
@@ -292,5 +323,36 @@ impl Application {
                 .request_repaint_after(std::time::Duration::from_millis(50));
         }
         Some(point.0.to_array())
+    }
+}
+
+fn arrondir_pose_mur(debut: DVec2, fin: DVec2, outil: OutilDessin, angle: f64) -> DVec2 {
+    let v = fin - debut;
+    let arrondir = |d: f64| {
+        if d.abs() < 1.0 { d } else { (d.abs() / 10.0).round().max(1.0).copysign(d) * 10.0 }
+    };
+    if outil == OutilDessin::Rectangle {
+        let u = DVec2::from_angle(angle);
+        let v = DVec2::new(v.dot(u), v.dot(u.perp()));
+        return debut + u.rotate(DVec2::new(arrondir(v.x), arrondir(v.y)));
+    }
+    v.try_normalize().map_or(fin, |direction| debut + direction * arrondir(v.length()))
+}
+
+#[cfg(test)]
+mod tests_cotes_murs {
+    use super::*;
+
+    #[test]
+    fn arrondi_au_clic_sur_la_longueur_ou_sur_les_deux_cotes() {
+        let origine = DVec2::new(23.5, 194.2);
+        let angle = 0.43;
+        let u = DVec2::from_angle(angle);
+        let visee = origine + u.rotate(DVec2::new(-1234.0, 856.0));
+        let ligne = arrondir_pose_mur(origine, visee, OutilDessin::Ligne, angle);
+        assert!((ligne.distance(origine) - 1500.0).abs() < 1e-9);
+        assert!((ligne - origine).perp_dot(visee - origine).abs() < 1e-8);
+        let rectangle = arrondir_pose_mur(origine, visee, OutilDessin::Rectangle, angle);
+        assert!(rectangle.distance(origine + u.rotate(DVec2::new(-1230.0, 860.0))) < 1e-9);
     }
 }

@@ -62,6 +62,8 @@ pub(crate) struct Visee<'a> {
     pub facteur: f64,
     /// Arrondi des longueurs libres (unités du tracé).
     pub pas: f64,
+    /// Un rectangle de murs vise librement sa diagonale, sans repérage polaire.
+    pub rectangle_libre: bool,
 }
 
 /// Accrochage aux objets d'une source, sans repérage : points remarquables des tracés,
@@ -123,7 +125,7 @@ pub(crate) fn contraindre(c: DVec2, precedent: Option<DVec2>, maj: bool, angle_a
     let tourner = |v: DVec2, a: f64| DVec2::from_angle(a).rotate(v);
     let arrondi = |v: DVec2| {
         let l = v.length();
-        if l < 1e-9 { v } else { v * ((l / pas).round() * pas / l) }
+        if pas <= 0.0 || l < 1e-9 { v } else { v * ((l / pas).round() * pas / l) }
     };
     match precedent {
         Some(p) if maj => (p + arrondi(tourner(d2::ortho(DVec2::ZERO, tourner(c - p, -angle_axes)), angle_axes)), Accroche::Ortho),
@@ -131,7 +133,8 @@ pub(crate) fn contraindre(c: DVec2, precedent: Option<DVec2>, maj: bool, angle_a
             Some((q, a)) => (p + arrondi(tourner(q, angle_axes)), Accroche::Polaire(a)),
             None => (p + arrondi(c - p), Accroche::Libre),
         },
-        None => ((c / pas).round() * pas, Accroche::Libre),
+        None if pas > 0.0 => ((c / pas).round() * pas, Accroche::Libre),
+        None => (c, Accroche::Libre),
     }
 }
 
@@ -182,12 +185,13 @@ fn viser_sans_distance(reperage: &mut Reperage, source: &dyn SourceAccrochage, c
         return (point, Accroche::Polaire(angle));
     }
     let (geoms, droites) = (source.geoms(), source.droites());
-    if let Some(point) = reperage.calculer(c, v.tol, geoms, droites, v.precedent, v.maj, v.temps, v.delai, v.angle_axes, v.trace_actif, v.guides_locaux) {
+    if let Some(point) = reperage.calculer(c, v.tol, geoms, droites, v.precedent, v.maj, v.temps, v.delai, v.angle_axes, v.trace_actif && !v.rectangle_libre, v.guides_locaux) {
         return point;
     }
     if !v.maj && let Some(p) = proche(c, v.tol, geoms, droites) {
         return p;
     }
+    if v.rectangle_libre && !v.maj { return (c, Accroche::Libre); }
     contraindre(c, v.precedent, v.maj, v.angle_axes, v.pas)
 }
 
@@ -262,7 +266,7 @@ mod tests {
         assert!((p.x - p.y).abs() < 1e-9);
         let mut r = Reperage::default();
         let source = Geometrie::default();
-        let v = Visee { tol: 5.0, precedent: Some(DVec2::ZERO), maj: false, temps: 0.0, delai: 0.8, angle_axes: 0.0, trace_actif: true, guides_locaux: &[], saisie: "250", facteur: 1.0, pas: 10.0 };
+        let v = Visee { tol: 5.0, precedent: Some(DVec2::ZERO), maj: false, temps: 0.0, delai: 0.8, angle_axes: 0.0, trace_actif: true, guides_locaux: &[], saisie: "250", facteur: 1.0, pas: 10.0, rectangle_libre: false };
         let (p, _) = viser(&mut r, &source, DVec2::new(400.0, 3.0), &v);
         assert!((p - DVec2::new(250.0, 0.0)).length() < 1e-9, "{p}");
         assert_eq!(distance_saisie("2,5>45", 1000.0), Some(2500.0));

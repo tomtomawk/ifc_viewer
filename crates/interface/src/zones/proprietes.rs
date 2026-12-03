@@ -97,7 +97,7 @@ impl Application {
                     ui.label(match &m.haut {Haut::Libre{hauteur}=>modele::unite::unite().afficher(*hauteur),Haut::Niveau{niveau,..}=>projet.niveau(niveau).map_or_else(||niveau.clone(),|n|n.nom.clone())});ui.end_row();
                 }
                 ui.label("Nom");ui.label(&a.nom);ui.end_row();
-                if let Some((axe,_))=projet.trajectoire_justification(&a.id) {ui.label("Longueur");ui.label(modele::unite::unite().afficher(axe.longueur()));ui.end_row();}
+                if let Some((axe,_))=projet.trajectoire_justification(&a.id) {ui.label("Longueur");ui.label(modele::unite::unite().afficher(crate::saisie::cotes_murs::longueur_mur_affichable(axe.longueur())));ui.end_row();}
                 let volume:f64=couches.iter().filter_map(|m|projet.volume_mur(m)).sum();
                 ui.label("Volume");ui.label(format!("{:.3} m³",volume/1e9));ui.end_row();
                 let ossature:f64=couches.iter().map(|m|modele::murs::ossature::lineaire_mur(projet,m)).sum();
@@ -174,7 +174,7 @@ impl Application {
                 ui.label("Nom");ui.label(&m.nom);ui.end_row();
                 let longueur=projet.trajectoire_justification(m.assemblage.as_deref().unwrap_or(&m.id)).map_or_else(||m.axe.longueur(),|(axe,_)|axe.longueur());
                 for (nom, valeur) in [
-                    ("Longueur", modele::unite::unite().afficher(longueur)),
+                    ("Longueur", modele::unite::unite().afficher(crate::saisie::cotes_murs::longueur_mur_affichable(longueur))),
                     ("Hauteur résultante", modele::unite::unite().afficher(haut - bas)),
                     ("Épaisseur", modele::unite::unite().afficher(epaisseur)),
                     ("Volume", format!("{:.3} m³", projet.volume_mur(&m).unwrap_or(0.0) / 1e9)),

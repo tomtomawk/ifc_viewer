@@ -6,6 +6,7 @@ python tools/test-accrochage.py --exe target/release/bimedit.exe
 """
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import socket
@@ -160,8 +161,33 @@ def run(exe):
             barres = commande("projet_natif")["projet"]["barres"]
             assert len(barres) == 2 and sum((a - b) ** 2 for a, b in zip(barres[-1]["debut"], [2000, 1600])) < 1, barres
 
+            # 6. Les cotes libres restent continues à l'écran et sont arrondies à la pose.
+            for forme, curseur, longueurs in [
+                ("ligne", (2354, 1000), [1350.0]),
+                ("rectangle", (2354, 2467), [1350.0, 1350.0, 1470.0, 1470.0]),
+            ]:
+                commande("nouveau", {"chemin": str(root / f"Cotes-{forme}.bem")})
+                commande("mur_trace", forme)
+
+                def ecran_modele(x, y):
+                    return commande("ecran", f"{x} {y}")["ecran"]
+
+                q = ecran_modele(1000, 1000)
+                saisie([{"action": "pointer", "x": q[0], "y": q[1]}])
+                saisie([{"action": "clic", "x": q[0], "y": q[1]}])
+                [a] = commande("etat")["accrochage"]["trace"]
+                q = ecran_modele(*curseur)
+                vise = survol(q)["position"]
+                assert math.dist(vise, curseur) < 1, (forme, vise, curseur)
+                assert abs(vise[0] - a[0] - 1354) < 1, (forme, a, vise)
+                saisie([{"action": "clic", "x": q[0], "y": q[1]}])
+                murs = commande("projet_natif")["projet"]["murs"]
+                mesurees = sorted(math.dist(m["axe"]["debut"], m["axe"]["fin"]) for m in murs)
+                assert len(mesurees) == len(longueurs), (forme, murs)
+                assert all(abs(m - l) < .002 for m, l in zip(mesurees, longueurs)), (forme, mesurees)
+
             commande("quitter", "abandonner"); p.wait(timeout=15)
-            print(f"Accrochage : {nombre} requêtes validées ; murs existants (dalle, mur), origine, perpendiculaire au dernier trait, prolongement en poignée, arête de poteau et segment 2D OK")
+            print(f"Accrochage : {nombre} requêtes validées ; murs existants (dalle, mur), origine, perpendiculaire au dernier trait, prolongement en poignée, arête de poteau, segment 2D et arrondi à la pose OK")
         except Exception:
             log.flush(); print((root / "instance.log").read_text(encoding="utf-8")[-2500:]); raise
         finally:

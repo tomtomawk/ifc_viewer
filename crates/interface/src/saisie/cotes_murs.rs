@@ -4,6 +4,13 @@ use egui::emath::Rot2;
 use glam::DVec2;
 use modele::identifiants::id_natif;
 
+/// Les extrémités d’un mur sont enregistrées au micromètre. La norme d’un mur
+/// oblique peut donc s’écarter d’au plus deux micromètres d’une cote ronde.
+pub(crate) fn longueur_mur_affichable(mm: f64) -> f64 {
+    let cm = (mm / 10.0).round() * 10.0;
+    if (mm - cm).abs() <= 0.002 { cm } else { mm }
+}
+
 #[derive(Clone, Copy)]
 struct Bande {
     longueur: [f64; 2],
@@ -265,6 +272,11 @@ impl Application {
         }
         let normale = egui::vec2(-axe.y, axe.x).normalized();
         let longueur = DVec2::from_array(a).distance(DVec2::from_array(b));
+        let longueur = if self.poignee_axe.is_none() && !self.est_poutre(&id) {
+            longueur_mur_affichable(longueur)
+        } else {
+            longueur
+        };
         let decalage = -normale * 18.0;
         let [pa, pb] = [ea + decalage, eb + decalage];
         let milieu = pa.lerp(pb, 0.5);

@@ -365,7 +365,7 @@ impl Application {
                 self.dessin2d.champ_angle = false;
                 { self.dessin2d.message = None; self.dessin2d.information = None; };
                 t.points.push(p);
-            } else if let (Some((p, _)), Some(t)) = (self.dessin2d.point, self.dessin2d.trace.as_mut()) {
+            } else if let (Some(p), Some(t)) = (self.point_pose_dessin(), self.dessin2d.trace.as_mut()) {
                 self.dessin2d.saisie.clear();
                 self.dessin2d.champ_angle = false;
                 { self.dessin2d.message = None; self.dessin2d.information = None; };
