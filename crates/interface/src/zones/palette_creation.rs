@@ -219,7 +219,9 @@ impl Application {
                 true
             }
             Definition::Parametres => {
-                if self.ruban_edition.outil_actif_dans(menu).is_some() {
+                if self.ruban_edition.outil_actif_dans(menu).is_some()
+                    && !(outil == Outil::Ajuster && self.ajustement.as_ref().is_some_and(|e| e.rayon_conge.is_some()))
+                {
                     self.ruban_edition.section_parametres(ui, outil, self.natif.as_ref().map(|(p, _)| p));
                 }
                 false

@@ -136,9 +136,19 @@ impl Application {
                     }
                 }
                 Some(Outil::Ajuster) => {
-                    if ui.checkbox(&mut self.ruban_edition.prolonger_angle,"Prolonger en angle")
+                    let etat = self.ajustement.get_or_insert_with(Default::default);
+                    let mut conge = etat.rayon_conge.is_some();
+                    if ui.checkbox(&mut conge, "Congé").on_hover_text("Raccord arrondi tangent entre deux murs").changed() {
+                        *etat = Default::default();
+                        etat.rayon_conge = conge.then_some(500.0);
+                        self.ruban_edition.prolonger_angle = false;
+                    }
+                    if let Some(rayon) = &mut etat.rayon_conge {
+                        ui.label("Rayon à l’axe");
+                        ui.add(egui::DragValue::new(rayon).speed(5.0).range(1.0..=f64::INFINITY).dimensions());
+                    } else if ui.checkbox(&mut self.ruban_edition.prolonger_angle, "Prolonger en angle")
                         .on_hover_text("Les deux éléments sont raccordés sur leurs lignes de justification").changed() {
-                        self.ajustement=Some(Default::default());
+                        *etat = Default::default();
                     }
 
                 }

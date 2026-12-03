@@ -166,6 +166,7 @@ impl ExecutionInterne for Projet {
             | Commande::InverserMur { .. }
             | Commande::ModifierTrajectoireMur { .. }
             | Commande::AjusterAngle { .. }
+            | Commande::CongeMurs { .. }
             | Commande::Ajuster { .. }
             | Commande::Deplacer { .. }
             | Commande::Tourner { .. }

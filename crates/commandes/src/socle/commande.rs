@@ -122,6 +122,8 @@ pub enum Commande {
     /// Raccorde les lignes de justification des deux murs à leur intersection, en une
     /// seule transaction.
     AjusterAngle { id: String, reference: String, fin: bool, fin_reference: bool },
+    /// Raccord tangent entre deux murs droits. Le rayon est mesuré à mi-épaisseur (mm).
+    CongeMurs { murs: [String; 2], fins: [bool; 2], rayon: f64 },
     ModifierTrajectoireMur {id:String,points:[[f64;2];3]},
     InverserMur { id: String },
     ActualiserType {

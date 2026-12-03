@@ -8,11 +8,12 @@ use modele::Projet;
 
 /// Clé de l'aperçu calculé : révision, référence, élément, extrémité, prolonger seulement,
 /// extrémité de la référence (angle), ligne limite arrondie.
-type CleApercu = (u64, String, String, bool, bool, Option<bool>, Option<[[u64; 2]; 2]>);
+type CleApercu = (u64, String, String, bool, bool, Option<bool>, Option<[[u64; 2]; 2]>, Option<u64>);
 
 #[derive(Default)]
 pub(crate) struct EtatAjustement {
     pub reference: Option<String>,
+    pub rayon_conge: Option<f64>,
     /// Arête limite choisie (plan, mm).
     ligne: Option<[[f64; 2]; 2]>,
     fin_reference: bool,
@@ -25,6 +26,7 @@ pub(crate) struct EtatAjustement {
     apercu: Option<Result<Apercu, String>>,
 }
 struct Apercu {
+    arc: Option<modele::Axe>,
     id: String,
     fin: bool,
     a: [f64; 2],
@@ -34,6 +36,12 @@ struct Apercu {
     z: f64,
     contours: Vec<Vec<[f64; 2]>>,
     angle: Option<(bool, [f64; 2], [f64; 2], f64)>,
+}
+
+impl EtatAjustement {
+    fn reinitialiser(&mut self) {
+        *self = Self { rayon_conge: self.rayon_conge, ..Self::default() };
+    }
 }
 
 fn cle_ligne(l: Option<[[f64; 2]; 2]>) -> Option<[[u64; 2]; 2]> {
@@ -48,6 +56,7 @@ fn preparer(
     fin: bool,
     prolonger: bool,
     angle: Option<bool>,
+    rayon: Option<f64>,
 ) -> Result<Apercu, String> {
     let (a, b) = p
         .ligne_ajustable(id)
@@ -59,7 +68,7 @@ fn preparer(
         (Some(_), _) | (None, None) => p.ligne_ajustable(reference).map(|(a, b)| [a, b]).ok_or("Référence absente")?,
         (None, Some(l)) => l,
     };
-    let point = p.cible_justification(id, limite, fin)?;
+    let mut point = if rayon.is_some() { ancien } else { p.cible_justification(id, limite, fin)? };
     let direction = glam::DVec2::from_array(ancien) - glam::DVec2::from_array(fixe);
     if prolonger
         && (glam::DVec2::from_array(point) - glam::DVec2::from_array(ancien)).dot(direction) <= 1e-6
@@ -69,7 +78,7 @@ fn preparer(
         );
     }
     // La prévisualisation utilise la même transaction validée que le clic final.
-    let commande = commande_ajuster(id, reference, fin, angle, ligne);
+    let commande = commande_ajuster(id, reference, fin, angle, ligne, rayon);
     if prolonger && angle.is_some() {
         let (ra, rb) = p.ligne_ajustable(reference).ok_or("Référence absente")?;
         let (ancien, fixe) = if angle == Some(true) { (rb, ra) } else { (ra, rb) };
@@ -78,8 +87,14 @@ fn preparer(
             return Err("La limite serait raccourcie : choisissez « Ajuster ou prolonger ».".into());
         }
     }
-    let (q, _) = p.executer(commande)?;
+    let (q, ids) = p.executer(commande)?;
     let (a, b) = q.ligne_ajustable(id).ok_or("Ligne ajustée absente")?;
+    let arc = if rayon.is_some() {
+        point = if fin { b } else { a };
+        ids.get(2).and_then(|id| q.trajectoire_justification(id)).map(|(axe, _)| axe)
+    } else {
+        None
+    };
     let coupes = modele::murs::jonctions::coupes(&q);
     let contours = q
         .murs
@@ -93,6 +108,7 @@ fn preparer(
         }))
         .collect();
     Ok(Apercu {
+        arc,
         id: id.into(),
         fin,
         a,
@@ -114,19 +130,30 @@ fn preparer(
 /// Angle : extrémités à déplacer d'après les clics. La partie cliquée de chaque élément
 /// est conservée : c'est l'extrémité située de l'autre côté du croisement qui rejoint
 /// l'angle (prolongée si elle ne l'atteint pas, coupée si elle le dépasse).
-fn fins_angle(p: &Projet, id: &str, t: f64, reference: &str, t_reference: f64) -> Option<(bool, bool)> {
+fn fins_angle(p: &Projet, id: &str, t: f64, reference: &str, t_reference: f64, conge: bool) -> Option<(bool, bool)> {
     use glam::DVec2;
-    let ((a, b), (c, d)) = (p.ligne_ajustable(id)?, p.ligne_ajustable(reference)?);
+    let ligne = |id| {
+        if conge {
+            let (modele::Axe::Droit { debut, fin }, _, _) = modele::volumes::solides::hote(p, id).ok()? else { return None };
+            Some((debut, fin))
+        } else {
+            p.ligne_ajustable(id)
+        }
+    };
+    let ((a, b), (c, d)) = (ligne(id)?, ligne(reference)?);
     let (a, u, c, v) = (DVec2::from_array(a), DVec2::from_array(b) - DVec2::from_array(a), DVec2::from_array(c), DVec2::from_array(d) - DVec2::from_array(c));
     let den = u.perp_dot(v);
     if den.abs() < 1e-9 { return None; }
     Some((t < (c - a).perp_dot(v) / den, t_reference < (c - a).perp_dot(u) / den))
 }
 
-fn commande_ajuster(id: &str, reference: &str, fin: bool, angle: Option<bool>, ligne: Option<[[f64; 2]; 2]>) -> Commande {
-    match angle {
-        Some(fin_reference) => Commande::AjusterAngle { id: id.into(), reference: reference.into(), fin, fin_reference },
-        None => Commande::Ajuster { id: id.into(), reference: reference.into(), fin, ligne },
+fn commande_ajuster(id: &str, reference: &str, fin: bool, angle: Option<bool>, ligne: Option<[[f64; 2]; 2]>, rayon: Option<f64>) -> Commande {
+    match (angle, rayon) {
+        (Some(fin_reference), Some(rayon)) => Commande::CongeMurs {
+            murs: [reference.into(), id.into()], fins: [fin_reference, fin], rayon,
+        },
+        (Some(fin_reference), None) => Commande::AjusterAngle { id: id.into(), reference: reference.into(), fin, fin_reference },
+        (None, _) => Commande::Ajuster { id: id.into(), reference: reference.into(), fin, ligne },
     }
 }
 
@@ -134,8 +161,8 @@ impl Application {
     pub(crate) fn etat_ajustement(&self) -> serde_json::Value {
         let a = self.ajustement.as_ref();
         let apercu = a.and_then(|a| a.apercu.as_ref());
-        serde_json::json!({"actif":self.ruban_edition.outil()==Some(crate::zones::ruban::Outil::Ajuster),"angle":self.ruban_edition.prolonger_angle,"reference":a.and_then(|a|a.reference.as_ref()),"ligne":a.and_then(|a|a.ligne),"survol":a.and_then(|a|a.survol.as_ref()),
-            "apercu":apercu.and_then(|r|r.as_ref().ok()).map(|p|serde_json::json!({"id":p.id,"fin":p.fin,"point":p.point})),
+        serde_json::json!({"actif":self.ruban_edition.outil()==Some(crate::zones::ruban::Outil::Ajuster),"angle":self.ruban_edition.prolonger_angle,"rayon_conge":a.and_then(|a|a.rayon_conge),"reference":a.and_then(|a|a.reference.as_ref()),"ligne":a.and_then(|a|a.ligne),"survol":a.and_then(|a|a.survol.as_ref()),
+            "apercu":apercu.and_then(|r|r.as_ref().ok()).map(|p|serde_json::json!({"id":p.id,"fin":p.fin,"point":p.point,"arc":p.arc})),
             "erreur":apercu.and_then(|r|r.as_ref().err())})
     }
     pub(crate) fn preparer_outil_ajuster(&mut self) -> bool {
@@ -149,7 +176,7 @@ impl Application {
                 .as_ref()
                 .is_some_and(|id| self.natif.as_ref().is_some_and(|(p, _)| p.ligne_ajustable(id).is_none() && p.aretes_plan(id).is_empty()))
             {
-                *etat = Default::default();
+                etat.reinitialiser();
             }
         } else {
             self.ajustement = None;
@@ -252,21 +279,24 @@ impl Application {
         hit: Option<u32>,
     ) {
         if resp.clicked_by(PointerButton::Secondary) {
-            if self.ajustement.as_ref().is_some_and(|a| a.reference.is_some()) {
-                self.ajustement = Some(Default::default());
+            if let Some(etat) = self.ajustement.as_mut().filter(|a| a.reference.is_some()) {
+                etat.reinitialiser();
             } else {
                 self.ruban_edition.annuler();
                 self.ajustement = None;
             }
             return;
         }
-        let angle = self.ruban_edition.prolonger_angle;
-        let curseur = resp.hover_pos().or(resp.interact_pointer_pos());
+        let rayon = self.ajustement.as_ref().and_then(|a| a.rayon_conge);
+        let angle = rayon.is_some() || self.ruban_edition.prolonger_angle;
+        let curseur = resp.hover_pos().or(resp.interact_pointer_pos())
+            .filter(|_| rayon.is_none() || self.vue_en_plan());
         let choix_arete = !angle && self.ajustement.as_ref().is_some_and(|e| e.reference.is_none());
         let survol_arete = if choix_arete { curseur.and_then(|q| self.arete_ajuster_visee(rect, q)) } else { None };
-        let mut survol = curseur.and_then(|q| self.mur_ajuster_vise(rect, q, hit));
+        let mut survol = curseur.and_then(|q| self.mur_ajuster_vise(rect, q, hit))
+            .filter(|(id, _)| rayon.is_none() || self.natif.as_ref().is_some_and(|(p, _)| p.axe_element(id).is_some()));
         let t_survol = curseur.zip(survol.as_ref()).and_then(|(q, (id, _))| self.abscisse_ecran(rect, q, id));
-        let prolonger = self
+        let prolonger = rayon.is_none() && self
             .ruban_edition
             .texte_option(crate::zones::ruban::Outil::Ajuster, 0)
             == "Prolonger seulement";
@@ -278,7 +308,7 @@ impl Application {
         };
         // angle : le côté du clic décide de l'extrémité déplacée, pas l'extrémité la plus proche
         if angle && let (Some(r), Some((id, fin)), Some(t)) = (etat.reference.as_deref(), survol.as_mut(), t_survol)
-            && let Some((f, fr)) = fins_angle(projet, id, t, r, etat.t_reference)
+            && let Some((f, fr)) = fins_angle(projet, id, t, r, etat.t_reference, rayon.is_some())
         {
             *fin = f;
             etat.fin_reference = fr;
@@ -294,6 +324,7 @@ impl Application {
                 prolonger,
                 angle.then_some(etat.fin_reference),
                 cle_ligne(etat.ligne),
+                rayon.map(f64::to_bits),
             );
             if etat.cache.as_ref() != Some(&cle) {
                 etat.apercu = Some(preparer(
@@ -304,6 +335,7 @@ impl Application {
                     *fin,
                     prolonger,
                     angle.then_some(etat.fin_reference),
+                    rayon,
                 ));
                 etat.cache = Some(cle);
             }
@@ -335,7 +367,9 @@ impl Application {
             return;
         }
         let commande = match &etat.apercu {
-            Some(Ok(a)) => etat.reference.as_deref().map(|r| commande_ajuster(&a.id, r, a.fin, a.angle.map(|a| a.0), etat.ligne)),
+            Some(Ok(a)) => etat.reference.as_deref().map(|r| {
+                commande_ajuster(&a.id, r, a.fin, a.angle.map(|a| a.0), etat.ligne, rayon)
+            }),
             Some(Err(e)) => {
                 self.status = e.clone();
                 None
@@ -345,9 +379,13 @@ impl Application {
         if let Some(c) = commande {
             match self.executer_bim(c) {
                 Ok(_) => {
-                    self.status = if angle { "Angle créé." } else { "Élément ajusté — autre extrémité, ou Échap pour changer d'arête." }.into();
-                    if angle {
-                        self.ajustement = Some(Default::default());
+                    self.status = match (rayon, angle) {
+                        (Some(_), _) => "Congé créé.",
+                        (_, true) => "Angle créé.",
+                        _ => "Élément ajusté — autre extrémité, ou Échap pour changer d'arête.",
+                    }.into();
+                    if angle && let Some(e) = &mut self.ajustement {
+                        e.reinitialiser();
                     }
                 }
                 Err(e) => self.error = Some(e),
@@ -379,27 +417,32 @@ impl Application {
                 segment(a, b, z, couleur, infini);
             }
         };
-        let angle = self.ruban_edition.prolonger_angle;
+        let conge = e.rayon_conge.is_some();
+        let angle = conge || self.ruban_edition.prolonger_angle;
         // consigne de l'étape au curseur et sous le bandeau, comme les autres commandes
-        let consigne = match (angle, e.reference.is_some()) {
-            (true, false) => "Angle : cliquer la partie à conserver du 1ᵉʳ élément",
-            (true, true) => "Angle : cliquer la partie à conserver du 2ᵉ élément",
-            (false, false) => "Cliquer l'arête limite",
-            (false, true) => "Cliquer près de l'extrémité à ajuster · clic droit : autre limite",
+        let titre = if conge { "CONGÉ" } else { "AJUSTER / PROLONGER" };
+        let consigne = match (conge, angle, e.reference.is_some()) {
+            (true, _, _) if !self.vue_en_plan() => "Ouvrir une vue en plan",
+            (true, _, false) => "Cliquer la partie à conserver du premier mur",
+            (true, _, true) => "Cliquer la partie à conserver du second mur",
+            (_, true, false) => "Angle : cliquer la partie à conserver du 1ᵉʳ élément",
+            (_, true, true) => "Angle : cliquer la partie à conserver du 2ᵉ élément",
+            (_, false, false) => "Cliquer l'arête limite",
+            (_, false, true) => "Cliquer près de l'extrémité à ajuster · clic droit : autre limite",
         };
         if !self.message_visible() {
-            crate::socle::messages::consigne_vue(ui, rect, self.dessin2d.bas_barre, &format!("AJUSTER / PROLONGER · {consigne} · Échap : quitter"));
+            crate::socle::messages::consigne_vue(ui, rect, self.dessin2d.bas_barre, &format!("{titre} · {consigne} · Échap : quitter"));
         }
         if let Some(q) = ui.input(|i| i.pointer.hover_pos()).filter(|q| rect.contains(*q)) {
             painter.text(q + egui::vec2(16.0, -8.0), egui::Align2::LEFT_BOTTOM, consigne, egui::FontId::proportional(12.0), bleu);
         }
         if angle && e.reference.is_none() && let Some((id, _)) = &e.survol {
-            ligne(id, orange, true);
+            ligne(id, orange, !conge);
         }
         // arête limite (choisie, ou survolée avant le choix), prolongée en pointillés
         match (&e.reference, e.ligne, &e.survol_arete) {
             (Some(id), Some(l), _) => segment(l[0], l[1], p.altitude_ajustable(id).unwrap_or(0.0), orange, true),
-            (Some(id), None, _) => ligne(id, orange, true),
+            (Some(id), None, _) => ligne(id, orange, !conge),
             (None, _, Some((id, l))) => segment(l[0], l[1], p.altitude_ajustable(id).unwrap_or(0.0), orange, true),
             _ => {}
         }
@@ -409,6 +452,14 @@ impl Application {
             }
         match &e.apercu {
             Some(Ok(a)) => {
+                if let Some(arc) = a.arc {
+                    let longueur = arc.longueur();
+                    let pts: Vec<_> = (0..=32).filter_map(|i| {
+                        let (p, _) = modele::volumes::solides::repere(&arc, longueur * f64::from(i) / 32.0);
+                        self.ecran_plan(rect, p.to_array(), a.z)
+                    }).collect();
+                    painter.add(egui::Shape::line(pts, egui::Stroke::new(2.5, bleu)));
+                }
                 if let Some((_, x, y, z)) = a.angle {
                     segment(x, y, z, bleu, false);
                 }
@@ -448,14 +499,14 @@ mod tests {
         let id = p.ajouter_mur([0., 0.], [2000., 0.], &Default::default()).unwrap();
         let reference = p.ajouter_mur([4000., -3000.], [4000., -1000.], &Default::default()).unwrap();
         let (ja, _) = p.ligne_ajustable(&reference).unwrap();
-        let apercu = preparer(&p, &id, &reference, None, true, true, Some(true)).unwrap();
-        let (q, ids) = p.executer(commande_ajuster(&id, &reference, true, Some(true), None)).unwrap();
+        let apercu = preparer(&p, &id, &reference, None, true, true, Some(true), None).unwrap();
+        let (q, ids) = p.executer(commande_ajuster(&id, &reference, true, Some(true), None, None)).unwrap();
         assert_eq!(ids, vec![id.clone(), reference.clone()]);
         // les deux lignes de justification se rejoignent au point de l'aperçu
         assert_eq!(q.ligne_ajustable(&id).unwrap().1, apercu.point);
         assert_eq!(q.ligne_ajustable(&reference).unwrap().1, apercu.point);
         assert_eq!(apercu.point[0], ja[0]);
-        assert!(preparer(&p, &id, &reference, None, true, false, Some(false)).is_err());
+        assert!(preparer(&p, &id, &reference, None, true, false, Some(false), None).is_err());
         assert_eq!(p.axe_element(&id).unwrap().1, [2000., 0.]);
     }
     #[test]
@@ -464,14 +515,14 @@ mod tests {
         let a = p.ajouter_mur([0., 0.], [10000., 0.], &Default::default()).unwrap();
         let b = p.ajouter_mur([2000., -3000.], [2000., 3000.], &Default::default()).unwrap();
         // croisement vers x = 2000 (abscisse 0,2 de a) et y = 0 (abscisse 0,5 de b)
-        assert_eq!(fins_angle(&p, &a, 0.9, &b, 0.9), Some((false, false)));
-        assert_eq!(fins_angle(&p, &a, 0.05, &b, 0.1), Some((true, true)));
+        assert_eq!(fins_angle(&p, &a, 0.9, &b, 0.9, false), Some((false, false)));
+        assert_eq!(fins_angle(&p, &a, 0.05, &b, 0.1, false), Some((true, true)));
         // mur qui n'atteint pas le croisement : son extrémité proche est prolongée, où que soit le clic
         let c = p.ajouter_mur([6000., 5000.], [9000., 5000.], &Default::default()).unwrap();
-        assert_eq!(fins_angle(&p, &c, 0.9, &b, 0.9).map(|f| f.0), Some(false));
-        assert_eq!(fins_angle(&p, &c, 0.1, &b, 0.9).map(|f| f.0), Some(false));
+        assert_eq!(fins_angle(&p, &c, 0.9, &b, 0.9, false).map(|f| f.0), Some(false));
+        assert_eq!(fins_angle(&p, &c, 0.1, &b, 0.9, false).map(|f| f.0), Some(false));
         let parallele = p.ajouter_mur([0., 8000.], [3000., 8000.], &Default::default()).unwrap();
-        assert_eq!(fins_angle(&p, &a, 0.5, &parallele, 0.5), None);
+        assert_eq!(fins_angle(&p, &a, 0.5, &parallele, 0.5, false), None);
     }
     #[test]
     fn prolonge_la_justification_jusqu_a_une_arete_quelconque() {
@@ -490,9 +541,9 @@ mod tests {
         }
         xs.sort_by(f64::total_cmp);
         assert!(xs.last().unwrap() - xs.first().unwrap() > 50.0, "faces distinctes : {xs:?}");
-        assert!(preparer(&p, &cible, &limite, None, false, false, None).is_err());
+        assert!(preparer(&p, &cible, &limite, None, false, false, None, None).is_err());
         let parallele = p.ajouter_mur([0.0, 3000.0], [3000.0, 3000.0], &Default::default()).unwrap();
-        assert!(preparer(&p, &cible, &parallele, None, true, false, None).is_err());
+        assert!(preparer(&p, &cible, &parallele, None, true, false, None, None).is_err());
     }
     #[test]
     fn poutre_prolongee_jusqu_a_l_arete_d_un_mur() {

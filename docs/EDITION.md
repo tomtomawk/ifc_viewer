@@ -402,6 +402,14 @@ d'ouverture libre est `libre` ; l'ancien nom `baie` n'est plus accepté.
   l'aperçu bleu montre les deux murs. Un seul Ctrl+Z annule tout le raccord.
   Les deux murs doivent être au même niveau. Les axes parallèles et les déplacements
   qui inverseraient le mur sont refusés. Le formulaire textuel d'Ajuster est supprimé.
+- **Congé entre murs** : en plan, ouvrir **Modifier → Ajuster**, cocher **Congé** et
+  saisir le rayon à l’axe, au milieu de l’épaisseur du mur. Cliquer la portion à
+  conserver du premier mur, puis celle du second. Le survol montre le raccord
+  avant de le poser. Les deux murs droits sont ajustés et un mur courbe tangent
+  reprend leur type et leurs limites verticales. Ctrl+Z annule l’ensemble.
+  Les murs doivent partager leur type, leurs limites et leur contexte. Pour un
+  type composé asymétrique, raccorder une fin à un début pour faire coïncider les
+  couches. Une baie qui empiète sur la partie coupée empêche le raccord.
 - **Navigation des vues de famille** (toutes catégories) : mêmes gestes que les vues
   de projet — molette pour zoomer vers le curseur, bouton central maintenu pour
   déplacer la vue, double-clic central (ou F, ou Cadrer dans la barre de vue) pour
@@ -920,10 +928,14 @@ Une deuxième commande `attacher` avec une autre toiture ajoute une jonction.
 Passer `"toiture":null` retire toutes les jonctions des murs indiqués.
 
 Le type `modele::commandes::Commande` décrit aussi `modifier_niveau`, `quadrillage`,
-`aligner`, `ajuster`, `actualiser_type`, `priorite_jonction`, `contour`, `tremie`,
+`aligner`, `ajuster`, `conge_murs`, `actualiser_type`, `priorite_jonction`, `contour`, `tremie`,
 `annoter`, `feuille` et `nomenclature`. Les trois derniers acceptent respectivement
 un objet `annotation`, `feuille` ou `nomenclature` ; identifiant vide = création,
 identifiant existant = modification.
+
+`conge_murs` prend `murs` (deux identifiants de murs ou d’assemblages), `fins`
+(deux booléens, `true` pour modifier la fin, `false` pour modifier le début)
+et `rayon` (en millimètres, au milieu de l’épaisseur).
 
 Sans fenêtre, les mêmes documents peuvent être traités en ligne de commande :
 
