@@ -1,17 +1,40 @@
-//! Coupes des abouts en plan à partir des lignes d'implantation des poutres.
+//! Coupes des abouts à partir des lignes d'implantation des poutres en plan : plan
+//! vertical commun aux deux poutres raccordées (onglet, ou face de la traversante en T),
+//! qui ferme aussi le raccord d'une poutre inclinée.
 use super::{Barre, GenreBarre, Projet};
 use glam::DVec2;
 
 const TOLERANCE: f64 = 0.5;
 
-/// Déplacements longitudinaux des bords droit et gauche de l'about (mm).
+/// Plan vertical de coupe de l'about, s'il est raccordé : un point et la normale
+/// horizontale (mm, plan). Les deux poutres d'un onglet s'arrêtent sur le même plan.
 pub(super) fn about(
     projet: &Projet,
     barre: &Barre,
     fin: bool,
     largeur: f64,
     hauteur: f64,
-) -> [f64; 2] {
+) -> Option<(DVec2, DVec2)> {
+    let coupes = deplacements(projet, barre, fin, largeur, hauteur)?;
+    let xy = |p: [f64; 3]| DVec2::new(p[0], p[1]);
+    let (a, b) = (xy(barre.debut), xy(barre.fin));
+    let u = (b - a).normalize();
+    let noeud = if fin { b } else { a };
+    let decalage = barre.pose.justification.decalage(largeur);
+    // points de coupe des bords droit et gauche ; le plan passe par les deux
+    let [droit, gauche] = [(-0.5, coupes[0]), (0.5, coupes[1])].map(|(cote, coupe)| noeud + u.perp() * (decalage + cote * largeur) + u * coupe);
+    Some((droit, (gauche - droit).perp().try_normalize()?))
+}
+
+/// Déplacements longitudinaux des bords droit et gauche de l'about (mm, en plan) ;
+/// None : about libre.
+fn deplacements(
+    projet: &Projet,
+    barre: &Barre,
+    fin: bool,
+    largeur: f64,
+    hauteur: f64,
+) -> Option<[f64; 2]> {
     let xy = |p: [f64; 3]| DVec2::new(p[0], p[1]);
     let (a, b) = (xy(barre.debut), xy(barre.fin));
     let longueur = a.distance(b);
@@ -66,19 +89,19 @@ pub(super) fn about(
             *coupe = (face - bord).perp_dot(v) / det;
             // Une coupe ne doit pas dépasser l'autre about, même si lui aussi est raccordé.
             if coupe.abs() >= longueur * 0.5 {
-                return [0.0; 2];
+                return None;
             }
             if sur_debut || sur_fin {
                 let distance_voisine =
                     (bord + u * *coupe - face).dot(v) - if sur_fin { portee } else { 0.0 };
                 if distance_voisine.abs() >= portee * 0.5 {
-                    return [0.0; 2];
+                    return None;
                 }
             }
         }
         if raccord.replace(coupes).is_some() {
-            return [0.0; 2];
+            return None;
         }
     }
-    raccord.unwrap_or([0.0; 2])
+    raccord
 }

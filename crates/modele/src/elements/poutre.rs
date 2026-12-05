@@ -233,8 +233,9 @@ pub fn axe_reel(a: DVec2, b: DVec2, largeur: f64, justification: Justification) 
 /// justifiée en plan et calée sur son arase. Poutre inclinée (`debut[2]` ≠ `fin[2]`) :
 /// section perpendiculaire à l'axe 3D (largeur horizontale, hauteur dans le plan
 /// vertical de la poutre), arase mesurée perpendiculairement à l'axe depuis la ligne
-/// des cotes de départ et d'arrivée ; abouts perpendiculaires à l'axe, raccords
-/// reportés le long de l'axe.
+/// des cotes de départ et d'arrivée ; about libre perpendiculaire à l'axe. About
+/// raccordé : chaque sommet glisse le long de l'axe jusqu'au plan vertical de coupe,
+/// commun aux deux poutres (`raccord::about`).
 pub fn solide(p: &Projet, b: &Barre) -> Result<Vec<[DVec3; 3]>, String> {
     debug_assert_eq!(b.genre, GenreBarre::Poutre);
     let z = p.niveau(&b.niveau).ok_or("Niveau de la structure absent.")?.altitude;
@@ -247,8 +248,6 @@ pub fn solide(p: &Projet, b: &Barre) -> Result<Vec<[DVec3; 3]>, String> {
     let dir = (f - a).normalize();
     let (a3, f3) = (a.extend(z + b.debut[2]), f.extend(z + b.fin[2]));
     let longueur = a3.distance(f3);
-    // raccords calculés en plan : reportés sur l'axe incliné
-    let facteur = longueur / a.distance(f);
     // repère de la section : x vers la gauche du tracé (horizontal), z le long de l'axe,
     // y perpendiculaire à l'axe, vers le haut (Z pour une poutre horizontale)
     let uz = (f3 - a3).normalize();
@@ -261,12 +260,15 @@ pub fn solide(p: &Projet, b: &Barre) -> Result<Vec<[DVec3; 3]>, String> {
     if aire < 0.0 { contour.reverse(); }
     let debut = raccord::about(p, b, false, largeur, h);
     let fin = raccord::about(p, b, true, largeur, h);
+    let avance_plan = uz.truncate();
     Ok(crate::volumes::solides::prisme(&contour, 0.0, longueur).into_iter()
         .map(|t| t.map(|q| {
-            let coupe = if q.z == 0.0 { debut } else { fin };
-            let fraction = q.x / largeur + 0.5;
-            let avance = coupe[0] + fraction * (coupe[1] - coupe[0]);
-            origine + ux * q.x + uy * q.y + uz * (q.z + avance * facteur)
+            let v = origine + ux * q.x + uy * q.y + uz * q.z;
+            match if q.z == 0.0 { debut } else { fin } {
+                // glissement le long de l'axe jusqu'au plan vertical de coupe
+                Some((point, normale)) => v - uz * ((v.truncate() - point).dot(normale) / avance_plan.dot(normale)),
+                None => v,
+            }
         }))
         .collect())
 }
@@ -387,6 +389,34 @@ mod tests {
         let h = solide(&p, &poutre(&p, "t", PosePoutre::default(), 2500.0)).unwrap();
         let (mn, mx) = etendue(&h);
         assert!((mn.z - 2250.0).abs() < 1e-6 && (mx.z - 2750.0).abs() < 1e-6);
+    }
+
+    /// Onglet entre une poutre horizontale et une poutre inclinée : les deux abouts
+    /// s'arrêtent sur le même plan vertical (bissectrice en plan), sans recouvrement ;
+    /// l'about libre de l'inclinée reste perpendiculaire à son axe.
+    #[test]
+    fn onglet_d_une_poutre_inclinee_sur_un_plan_commun() {
+        let mut p = projet();
+        let a = poutre(&p, "t", PosePoutre::default(), 2500.0);
+        let mut b = a.clone();
+        b.id = "inclinee".into();
+        b.debut = a.fin;
+        b.fin = [4000.0, 3000.0, 4750.0];
+        p.barres = vec![a.clone(), b.clone()];
+        let (ta, tb) = (solide(&p, &a).unwrap(), solide(&p, &b).unwrap());
+        // plan d'onglet : x + y = 4000 (de l'angle intérieur (3900, 100) à l'extérieur (4100, −100))
+        let sur_plan = |v: &DVec3| (v.x + v.y - 4000.0).abs() < 1e-6;
+        let angle_a: Vec<_> = ta.iter().flatten().filter(|v| v.x > 3500.0).collect();
+        let angle_b: Vec<_> = tb.iter().flatten().filter(|v| v.y < 500.0).collect();
+        assert!(!angle_a.is_empty() && angle_a.iter().all(|v| sur_plan(v)), "{angle_a:?}");
+        assert!(!angle_b.is_empty() && angle_b.iter().all(|v| sur_plan(v)), "{angle_b:?}");
+        // aucun sommet d'une poutre de l'autre côté du plan
+        assert!(ta.iter().flatten().all(|v| v.x + v.y <= 4000.0 + 1e-6));
+        assert!(tb.iter().flatten().all(|v| v.x + v.y >= 4000.0 - 1e-6));
+        // about libre de l'inclinée : perpendiculaire à l'axe (0, 0.8, 0.6)
+        let axe = DVec3::new(0.0, 0.8, 0.6);
+        let bout = DVec3::new(4000.0, 3000.0, 4750.0);
+        assert!(tb.iter().flatten().filter(|v| v.y > 2500.0).all(|v| (*v - bout).dot(axe).abs() < 1e-6));
     }
 
     /// Profil de famille : contour mis à l'encombrement du type ; volume positif.
