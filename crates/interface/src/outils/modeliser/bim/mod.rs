@@ -74,6 +74,7 @@ impl Default for EtatBim {
                 type_barre: String::new(),
                 rotation: 0.0,
                 pose: Default::default(),
+                sommet: None,
                 origine: None,
             },
             niveau_haut_poteau: None,

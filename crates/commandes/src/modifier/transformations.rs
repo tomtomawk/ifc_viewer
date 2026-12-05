@@ -257,6 +257,9 @@ impl Transformation for Projet {
                 *q = point(*q);
             }
             e.decalage_bas += dz;
+            if e.niveau_haut.is_some() {
+                e.decalage_haut += dz;
+            }
         }
         if let Some(g) = self.garde_corps.iter().find(|g| set.contains(&g.id) && crate::modifier::copier::hote_escalier_hors(g, set)) {
             return Err(format!("« {} » suit son escalier : modifiez l'escalier.", g.nom));
@@ -287,6 +290,9 @@ impl Transformation for Projet {
                     p[0] = xy[0];
                     p[1] = xy[1];
                     p[2] += dz;
+                }
+                if let Some(s) = &mut b.sommet {
+                    s.decalage += dz;
                 }
                 if b.genre == GenreBarre::Poteau {
                     let (s, c) = b.rotation.to_radians().sin_cos();

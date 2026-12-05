@@ -23,7 +23,7 @@ pub(crate) fn barre(m: &IfcModel, id: Id, ident: String, nom: String, niveau: St
     let mm = |v: DVec3| v * 1000.0;
     let (a, f) = (mm(e.depart), mm(e.depart + e.extrusion));
     let d = e.extrusion.normalize();
-    let mut b = Barre { id: ident, nom, genre, niveau, debut: [0.0; 3], fin: [0.0; 3], type_barre: String::new(), rotation: 0.0, pose: Default::default(), origine };
+    let mut b = Barre { id: ident, nom, genre, niveau, debut: [0.0; 3], fin: [0.0; 3], type_barre: String::new(), rotation: 0.0, pose: Default::default(), sommet: None, origine };
     let section;
     match genre {
         GenreBarre::Poteau => {

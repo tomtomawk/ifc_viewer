@@ -93,6 +93,7 @@ impl Execution for Projet {
         p.detacher_couches_disjointes(self);
         p.recaler_menuiseries(self)?;
         p.synchroniser_garde_corps();
+        p.recaler_poteaux();
         p.actualiser_pieces();
         p.verifier()?;
         Ok((p, ids))

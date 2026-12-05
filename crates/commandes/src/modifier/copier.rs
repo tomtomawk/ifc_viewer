@@ -34,7 +34,15 @@ impl ExecutionCopier for Projet {
                     m.niveau=niveau.clone();
                 }
                 for d in self.dalles.iter_mut().filter(|d|ensemble.contains(&d.id)) {d.niveau=niveau.clone();}
-                for b in self.barres.iter_mut().filter(|b|ensemble.contains(&b.id)) {b.niveau=niveau.clone();}
+                for b in self.barres.iter_mut().filter(|b|ensemble.contains(&b.id)) {
+                    let origine=altitude(&b.niveau)?;
+                    if let Some(s)=&mut b.sommet {
+                        let ancien=altitude(&s.niveau)?;let voulu=cible+(ancien-origine);
+                        if let Some(n)=niveaux.iter().find(|n|(n.altitude-voulu).abs()<0.001) {s.niveau=n.id.clone();}
+                        else {s.decalage+=cible-origine;}
+                    }
+                    b.niveau=niveau.clone();
+                }
                 for b in self.composants.iter_mut().filter(|b|ensemble.contains(&b.id)) {b.niveau=niveau.clone();}
                 for b in self.pieces.iter_mut().filter(|b|ensemble.contains(&b.id)) {b.niveau=niveau.clone();}
                 for e in self.escaliers.iter_mut().filter(|e|ensemble.contains(&e.id)) {

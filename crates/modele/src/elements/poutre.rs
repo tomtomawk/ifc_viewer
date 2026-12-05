@@ -120,6 +120,37 @@ pub struct PosePoutre {
     pub arase: Arase,
 }
 
+/// Sommet d'un poteau attaché à un niveau, comme le haut d'un mur (`Haut::Niveau`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SommetPoteau {
+    pub niveau: String,
+    /// Décalage du sommet par rapport au niveau (mm).
+    #[serde(default)]
+    pub decalage: f64,
+}
+
+impl Projet {
+    /// Recale le sommet des poteaux attachés à un niveau (`fin[2]`, relatif au niveau de
+    /// base) : ils suivent l'altitude de leurs niveaux comme le haut des murs. Un niveau
+    /// absent laisse le poteau tel quel (refusé par la vérification).
+    pub fn recaler_poteaux(&mut self) {
+        let altitude = |id: &str| self.niveaux.iter().find(|n| n.id == id).map(|n| n.altitude);
+        let cotes: Vec<Option<f64>> = self
+            .barres
+            .iter()
+            .map(|b| {
+                let s = b.sommet.as_ref().filter(|_| b.genre == GenreBarre::Poteau)?;
+                Some(altitude(&s.niveau)? + s.decalage - altitude(&b.niveau)?)
+            })
+            .collect();
+        for (b, z) in self.barres.iter_mut().zip(cotes) {
+            if let Some(z) = z {
+                b.fin[2] = (z * 1000.0).round() / 1000.0 + 0.0;
+            }
+        }
+    }
+}
+
 impl Projet {
     /// Types de la sorte de barre `genre`.
     pub fn types_section(&self, genre: GenreBarre) -> &[TypeSection] {
@@ -247,7 +278,7 @@ mod tests {
     }
 
     fn poutre(p: &Projet, type_barre: &str, pose: PosePoutre, z: f64) -> Barre {
-        Barre { id: "b".into(), nom: "P1".into(), genre: GenreBarre::Poutre, niveau: p.niveaux[0].id.clone(), debut: [0.0, 0.0, z], fin: [4000.0, 0.0, z], type_barre: type_barre.into(), rotation: 0.0, pose, origine: None }
+        Barre { id: "b".into(), nom: "P1".into(), genre: GenreBarre::Poutre, niveau: p.niveaux[0].id.clone(), debut: [0.0, 0.0, z], fin: [4000.0, 0.0, z], type_barre: type_barre.into(), rotation: 0.0, pose, sommet: None, origine: None }
     }
 
     /// Poignées : allonger, pivoter autour de l'autre extrémité, hauteurs gardées.
@@ -361,7 +392,7 @@ mod tests {
         assert!(p.types_poteaux.iter().chain(&p.types_poutres).any(|t| t.profil.is_some()));
         p.verifier().unwrap();
         for (k, t) in p.types_poteaux.clone().iter().enumerate() {
-            let b = Barre { id: format!("poteau{k}"), nom: "P".into(), genre: GenreBarre::Poteau, niveau: p.niveaux[0].id.clone(), debut: [k as f64 * 1000.0, 0.0, 0.0], fin: [k as f64 * 1000.0, 0.0, 3000.0], type_barre: t.id.clone(), rotation: 30.0, pose: PosePoutre::default(), origine: None };
+            let b = Barre { id: format!("poteau{k}"), nom: "P".into(), genre: GenreBarre::Poteau, niveau: p.niveaux[0].id.clone(), debut: [k as f64 * 1000.0, 0.0, 0.0], fin: [k as f64 * 1000.0, 0.0, 3000.0], type_barre: t.id.clone(), rotation: 30.0, pose: PosePoutre::default(), sommet: None, origine: None };
             let (mn, mx) = etendue(&crate::volumes::solides::barre(&p, &b).unwrap());
             assert!((mx.z - mn.z - 3000.0).abs() < 1e-6 && volume(&crate::volumes::solides::barre(&p, &b).unwrap()) > 0.0, "{}", t.nom);
             p.barres.push(b);

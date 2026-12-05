@@ -35,6 +35,7 @@ impl ReglagesPoutre {
             type_barre: self.type_barre.clone(),
             rotation: 0.0,
             pose: PosePoutre { justification: self.justification, arase: self.arase },
+            sommet: None,
             origine: None,
         }
     }

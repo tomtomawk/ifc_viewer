@@ -261,6 +261,10 @@ pub struct Barre {
     /// Poutre : justification horizontale et arase (champs à plat).
     #[serde(flatten)]
     pub pose: elements::poutre::PosePoutre,
+    /// Poteau : sommet attaché à un niveau (`fin[2]` recalé après chaque commande) ;
+    /// None : sommet libre à `fin[2]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sommet: Option<elements::poutre::SommetPoteau>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub origine: Option<Origine>,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

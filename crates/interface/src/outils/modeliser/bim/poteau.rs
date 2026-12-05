@@ -141,6 +141,11 @@ impl Application {
             self.bim.decalage_haut_poteau,
         )?;
         b.fin = [point[0], point[1], z];
+        // le sommet garde son niveau : il le suit quand le niveau change d'altitude
+        b.sommet = self.bim.niveau_haut_poteau.clone().map(|niveau| modele::elements::poutre::SommetPoteau {
+            niveau,
+            decalage: self.bim.decalage_haut_poteau,
+        });
         Ok(b)
     }
 }

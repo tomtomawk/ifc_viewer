@@ -106,10 +106,7 @@ pub(crate) fn barre_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Pro
     if b.genre == GenreBarre::Poteau {
         b.fin[0] = b.debut[0];
         b.fin[1] = b.debut[1];
-        ui.horizontal(|ui| {
-            ui.label("Z sommet (relatif au niveau)");
-            ui.add(egui::DragValue::new(&mut b.fin[2]).speed(10.0).dimensions());
-        });
+        sommet_poteau_ui(ui, b, p);
         ui.horizontal(|ui| {
             ui.label("Rotation");
             ui.add(
@@ -130,6 +127,40 @@ pub(crate) fn barre_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Pro
     ui.horizontal(|ui| {
         ui.label("Type");
         crate::outils::modeliser::types_section::choix_type_section(ui, p, b.genre, &mut b.type_barre);
+    });
+}
+
+/// Contrainte haute d'un poteau, comme celle d'un mur : sommet libre (Z relatif au
+/// niveau de base) ou attaché à un niveau avec un décalage.
+fn sommet_poteau_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Projet) {
+    use modele::elements::poutre::SommetPoteau;
+    let texte = b
+        .sommet
+        .as_ref()
+        .map_or("Libre".to_string(), |s| p.niveau(&s.niveau).map_or(s.niveau.clone(), |n| n.nom.clone()));
+    ui.horizontal(|ui| {
+        ui.label("Contrainte haute");
+        egui::ComboBox::from_id_salt("poteau_sommet").width(90.0).truncate().selected_text(texte).show_ui(ui, |ui| {
+            if ui.selectable_label(b.sommet.is_none(), "Libre (hauteur)").clicked() {
+                b.sommet = None;
+            }
+            for n in &p.niveaux {
+                let actif = b.sommet.as_ref().is_some_and(|s| s.niveau == n.id);
+                if ui.selectable_label(actif, &n.nom).clicked() && !actif {
+                    b.sommet = Some(SommetPoteau { niveau: n.id.clone(), decalage: 0.0 });
+                }
+            }
+        });
+    });
+    ui.horizontal(|ui| match &mut b.sommet {
+        Some(s) => {
+            ui.label("Décalage du sommet");
+            ui.add(egui::DragValue::new(&mut s.decalage).speed(10.0).dimensions());
+        }
+        None => {
+            ui.label("Z sommet (relatif au niveau)");
+            ui.add(egui::DragValue::new(&mut b.fin[2]).speed(10.0).dimensions());
+        }
     });
 }
 

@@ -1186,6 +1186,7 @@ fn creations_independantes_barres_escaliers_gardes_terrains_importes_et_types() 
                     type_barre: "type-poutre-essai".into(),
                     rotation: 0.0,
                     pose: Default::default(),
+                    sommet: None,
                     origine: None,
                 }),
                 "escalier" => q.escaliers.push(Escalier {

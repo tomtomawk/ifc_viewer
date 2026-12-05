@@ -28,6 +28,7 @@ fn structures_creation_copie_rotation_suppression_et_validation() {
         type_barre: "poteau-300x400".into(),
         rotation: 0.0,
         pose: Default::default(),
+        sommet: None,
         origine: None,
     };
     let (p, ids) = p.executer(Commande::Barre { barre: poteau }).unwrap();
@@ -66,6 +67,7 @@ fn structures_creation_copie_rotation_suppression_et_validation() {
         type_barre: "poutre-200x400".into(),
         rotation: 0.0,
         pose: Default::default(),
+        sommet: None,
         origine: None,
     };
     let (p, _) = p

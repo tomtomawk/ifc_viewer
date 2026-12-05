@@ -56,6 +56,7 @@ fn exclus(champ: &str) -> bool {
             | "type_terrain"
             | "type_composant"
             | "type_garde_corps"
+            | "sommet"
             | "type_trait"
             | "traits"
             | "haut"
@@ -68,13 +69,15 @@ fn exclus(champ: &str) -> bool {
     )
 }
 
-fn champs_murs(
+/// Contrainte haute commune : `haut` des murs, `sommet` des poteaux (absent : libre).
+fn champs_contrainte_haute(
     ui: &mut egui::Ui,
     p: &modele::Projet,
     objets: &[Value],
     edit: &mut Option<Modification>,
+    cle_haut: &str,
 ) {
-    let niveaux: Vec<_> = objets.iter().map(|v| v["haut"]["niveau"].clone()).collect();
+    let niveaux: Vec<_> = objets.iter().map(|v| v[cle_haut]["niveau"].clone()).collect();
     let options = std::iter::once((Value::Null, "Libre".into()))
         .chain(p.niveaux.iter().map(|n| (json!(n.id), n.nom.clone())))
         .collect();
@@ -91,12 +94,12 @@ fn champs_murs(
         ("decalage", "Décalage du haut"),
     ] {
         // Le champ a un sens commun après le choix du mode de contrainte.
-        if objets.iter().all(|v| v["haut"][cle].is_number()) {
+        if objets.iter().all(|v| v[cle_haut][cle].is_number()) {
             champ_ui(
                 ui,
                 label,
-                &mut vec!["haut".into(), cle.into()],
-                objets.iter().map(|v| v["haut"][cle].clone()).collect(),
+                &mut vec![cle_haut.into(), cle.into()],
+                objets.iter().map(|v| v[cle_haut][cle].clone()).collect(),
                 Vec::new(),
                 edit,
             );
@@ -410,7 +413,10 @@ impl Application {
                             .striped(true)
                             .show(ui, |ui| {
                                 if *groupe == "Murs" {
-                                    champs_murs(ui, p, objets, &mut edit);
+                                    champs_contrainte_haute(ui, p, objets, &mut edit, "haut");
+                                }
+                                if *groupe == "Poteaux" {
+                                    champs_contrainte_haute(ui, p, objets, &mut edit, "sommet");
                                 }
                                 if *groupe == "Éléments horizontaux" {
                                     champs_aretes(ui, p, &cibles, &mut edit);

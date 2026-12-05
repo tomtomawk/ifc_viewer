@@ -146,7 +146,7 @@ impl ExecutionModifier for Projet {
                             m.niveau == n.id
                                 || matches!(&m.haut,Haut::Niveau {niveau,..} if niveau==&n.id)
                         }) || self.dalles.iter().any(|d| d.niveau == n.id)
-                            || self.barres.iter().any(|b| b.niveau == n.id)
+                            || self.barres.iter().any(|b| b.niveau == n.id || b.sommet.as_ref().is_some_and(|s| s.niveau == n.id))
                             || self.pieces.iter().any(|b| b.niveau == n.id)
                             || self.composants.iter().any(|b| b.niveau == n.id)
                             || self.escaliers.iter().any(|e| e.niveau == n.id || e.niveau_haut.as_ref() == Some(&n.id))

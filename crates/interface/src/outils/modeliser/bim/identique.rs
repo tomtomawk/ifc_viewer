@@ -33,8 +33,9 @@ impl Application {
                 self.bim.barre = b.clone();
                 self.bim.barre.id.clear();
                 self.bim.barre.origine = None;
-                self.bim.niveau_haut_poteau = None;
-                self.bim.decalage_haut_poteau = 0.0;
+                let sommet = self.bim.barre.sommet.take();
+                self.bim.decalage_haut_poteau = sommet.as_ref().map_or(0.0, |s| s.decalage);
+                self.bim.niveau_haut_poteau = sommet.map(|s| s.niveau);
             }
             self.ruban_edition
                 .activer_structure(b.genre == modele::GenreBarre::Poutre);
@@ -234,6 +235,7 @@ mod tests {
             fin: [4000.0, 0.0, 2450.0],
             type_barre: "poutre-360".into(),
             rotation: 0.0,
+            sommet: None,
             origine: None,
             pose: PosePoutre {
                 justification: Justification::Droite,

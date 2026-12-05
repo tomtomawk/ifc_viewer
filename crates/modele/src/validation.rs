@@ -210,6 +210,11 @@ impl Projet {
             }
         }
         for b in &self.barres {
+            if let Some(s) = &b.sommet
+                && (b.genre != GenreBarre::Poteau || self.niveau(&s.niveau).is_none() || !s.decalage.is_finite())
+            {
+                return Err(format!("{} : sommet attaché à un niveau absent ou sur une poutre.", b.nom));
+            }
             solides::barre(self, b)?;
         }
         for x in &self.pieces {

@@ -223,6 +223,7 @@ mod tests {
                 type_barre: "p1000".into(),
                 rotation: 0.0,
                 pose: Default::default(),
+                sommet: None,
                 origine: None,
             });
         }

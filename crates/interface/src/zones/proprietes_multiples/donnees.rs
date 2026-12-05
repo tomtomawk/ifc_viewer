@@ -177,6 +177,14 @@ pub(super) fn appliquer_champ(
                 v[table][nom] = valeur.clone();
             }
         }
+        Modification::ContrainteHaute(niveau) if v["genre"] == "poteau" => {
+            // sommet libre : `fin` garde la cote recalée, le poteau ne bouge pas
+            if niveau.is_null() {
+                v["sommet"] = Value::Null;
+            } else if v["sommet"]["niveau"] != *niveau {
+                v["sommet"] = json!({"niveau": niveau, "decalage": 0.0});
+            }
+        }
         Modification::ContrainteHaute(niveau) => {
             let haut = &v["haut"];
             if niveau.is_null() {
