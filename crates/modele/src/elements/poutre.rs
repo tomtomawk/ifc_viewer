@@ -231,8 +231,10 @@ pub fn axe_reel(a: DVec2, b: DVec2, largeur: f64, justification: Justification) 
 
 /// Solide d'une poutre (mm, repère du projet) : section extrudée le long de son axe,
 /// justifiée en plan et calée sur son arase. Poutre inclinée (`debut[2]` ≠ `fin[2]`) :
-/// la section reste verticale et monte linéairement de la cote de départ à celle
-/// d'arrivée (coupes d'about d'aplomb).
+/// section perpendiculaire à l'axe 3D (largeur horizontale, hauteur dans le plan
+/// vertical de la poutre), arase mesurée perpendiculairement à l'axe depuis la ligne
+/// des cotes de départ et d'arrivée ; abouts perpendiculaires à l'axe, raccords
+/// reportés le long de l'axe.
 pub fn solide(p: &Projet, b: &Barre) -> Result<Vec<[DVec3; 3]>, String> {
     debug_assert_eq!(b.genre, GenreBarre::Poutre);
     let z = p.niveau(&b.niveau).ok_or("Niveau de la structure absent.")?.altitude;
@@ -243,11 +245,16 @@ pub fn solide(p: &Projet, b: &Barre) -> Result<Vec<[DVec3; 3]>, String> {
     let (largeur, h, contour) = section(p, b)?;
     let (a, f) = axe_reel(a, f, largeur, b.pose.justification).ok_or("La poutre doit avoir une longueur en plan positive.")?;
     let dir = (f - a).normalize();
-    let longueur = a.distance(f);
-    let pente = (b.fin[2] - b.debut[2]) / longueur;
-    // repère de la section : x vers la gauche du tracé, y vers le haut, z le long de l'axe
-    let (ux, uy, uz) = (dir.perp().extend(0.0), DVec3::Z, dir.extend(0.0));
-    let origine = a.extend(z + b.debut[2] + b.pose.arase.bas(h) + h / 2.0);
+    let (a3, f3) = (a.extend(z + b.debut[2]), f.extend(z + b.fin[2]));
+    let longueur = a3.distance(f3);
+    // raccords calculés en plan : reportés sur l'axe incliné
+    let facteur = longueur / a.distance(f);
+    // repère de la section : x vers la gauche du tracé (horizontal), z le long de l'axe,
+    // y perpendiculaire à l'axe, vers le haut (Z pour une poutre horizontale)
+    let uz = (f3 - a3).normalize();
+    let ux = dir.perp().extend(0.0);
+    let uy = uz.cross(ux);
+    let origine = a3 + uy * (b.pose.arase.bas(h) + h / 2.0);
     let mut contour = contour;
     // prisme extrudé selon +z local : contour dans le sens direct vu depuis +z
     let aire: f64 = (0..contour.len()).map(|i| { let (p, q) = (contour[i], contour[(i + 1) % contour.len()]); p[0] * q[1] - q[0] * p[1] }).sum();
@@ -259,7 +266,7 @@ pub fn solide(p: &Projet, b: &Barre) -> Result<Vec<[DVec3; 3]>, String> {
             let coupe = if q.z == 0.0 { debut } else { fin };
             let fraction = q.x / largeur + 0.5;
             let avance = coupe[0] + fraction * (coupe[1] - coupe[0]);
-            origine + ux * q.x + uy * q.y + uz * (q.z + avance) + DVec3::Z * (pente * (q.z + avance))
+            origine + ux * q.x + uy * q.y + uz * (q.z + avance * facteur)
         }))
         .collect())
 }
@@ -355,20 +362,31 @@ mod tests {
         assert_eq!(etendue(&solide(&p, &b).unwrap()).0.y, 0.);
     }
 
-    /// Poutre inclinée : décalages de départ et d'arrivée différents ; section d'aplomb
-    /// qui monte linéairement, volume = section × longueur en plan.
+    /// Poutre inclinée : section perpendiculaire à l'axe ; volume = section × longueur
+    /// de l'axe ; arêtes parallèles à l'axe, abouts perpendiculaires ; horizontale : le
+    /// solide d'avant.
     #[test]
-    fn poutre_inclinee_entre_deux_decalages() {
+    fn poutre_inclinee_section_perpendiculaire() {
         let p = projet();
         let mut b = poutre(&p, "t", PosePoutre::default(), 2500.0);
-        b.fin[2] = 3500.0;
+        b.fin[2] = 5500.0;
         let t = solide(&p, &b).unwrap();
-        assert!((volume(&t) - 4000.0 * 200.0 * 500.0).abs() < 1.0);
-        let (mn, mx) = etendue(&t);
-        assert!((mn.z - 2250.0).abs() < 1e-6 && (mx.z - 3750.0).abs() < 1e-6, "{mn} {mx}");
-        // dessus au départ et à l'arrivée : cote + demi-hauteur (arase à l'axe)
-        assert!(t.iter().flatten().any(|v| v.distance(DVec3::new(0.0, 100.0, 2750.0)) < 1e-6));
-        assert!(t.iter().flatten().any(|v| v.distance(DVec3::new(4000.0, 100.0, 3750.0)) < 1e-6));
+        // axe de 4000 × 3000 : longueur 5000, pente 3/4
+        assert!((volume(&t) - 5000.0 * 200.0 * 500.0).abs() < 1.0);
+        // arase à l'axe : face supérieure à 250 mm perpendiculairement à l'axe
+        let n = DVec3::new(-0.6, 0.0, 0.8);
+        for (x, z) in [(0.0, 2500.0), (4000.0, 5500.0)] {
+            let dessus = DVec3::new(x, 100.0, z) + n * 250.0;
+            assert!(t.iter().flatten().any(|v| v.distance(dessus) < 1e-6), "{dessus}");
+        }
+        // section : toutes les arêtes d'about sont perpendiculaires à l'axe
+        let axe = DVec3::new(0.8, 0.0, 0.6);
+        let debut: Vec<_> = t.iter().flatten().filter(|v| (*v - DVec3::new(0.0, 0.0, 2500.0)).dot(axe).abs() < 1e-6).collect();
+        assert!(debut.len() >= 4, "about de départ perpendiculaire à l'axe");
+        // horizontale : inchangée
+        let h = solide(&p, &poutre(&p, "t", PosePoutre::default(), 2500.0)).unwrap();
+        let (mn, mx) = etendue(&h);
+        assert!((mn.z - 2250.0).abs() < 1e-6 && (mx.z - 2750.0).abs() < 1e-6);
     }
 
     /// Profil de famille : contour mis à l'encombrement du type ; volume positif.
