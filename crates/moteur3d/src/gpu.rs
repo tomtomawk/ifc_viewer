@@ -35,7 +35,7 @@ pub const NB_CASCADES: usize = 4;
 
 /// Une cascade : matrice du soleil, profondeur de fin de tranche (le long du regard),
 /// décalage contre l'acné (unités de la scène).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cascade {
     pub matrice: Mat4,
     pub distance: f32,
@@ -43,7 +43,7 @@ pub struct Cascade {
 }
 
 /// Ombres portées : direction du soleil (vers lui) et cascades.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Ombres {
     pub direction: Vec3,
     pub cascades: Vec<Cascade>,
@@ -109,6 +109,7 @@ struct Passe {
 /// Paramètres d'une passe : matrice, direction de vue (éclairage), rectangle de
 /// découpe en coordonnées normalisées (xmin, ymin, xmax, ymax) et plans de découpe dans
 /// le repère de la scène (n·p + d ≥ 0 gardé, deux au plus).
+#[derive(Clone, PartialEq)]
 pub struct ParamsPasse {
     pub mvp: Mat4,
     pub view_dir: Vec3,
@@ -195,6 +196,9 @@ pub struct Renderer {
     /// Image de la vue et son identifiant egui.
     cibles: Option<Cibles>,
     texture_egui: Option<egui::TextureId>,
+    /// Réglages et taille de l'image affichée : la vue n'est pas redessinée tant qu'ils
+    /// ne changent pas (survol de l'interface) ; oubliés à chaque envoi de données.
+    image_affichee: Option<(FrameParams, u32, u32)>,
     /// Apparences : images en couches, échantillonneur répété, réglages par rang ; images
     /// chargées (chemin, date) et couches envoyées.
     vue_apparences: wgpu::TextureView,
@@ -209,6 +213,7 @@ pub struct Renderer {
     /// Herbe en volume : pipeline, triangles des matériaux à herbe, rang d'apparence des
     /// sommets, matériaux à herbe, indices opaques (copie).
     pipeline_herbe: wgpu::RenderPipeline,
+    pipeline_prepasse: wgpu::RenderPipeline,
     ebo_herbe: wgpu::Buffer,
     n_herbe: u32,
     rangs_sommets: Vec<u8>,
@@ -266,7 +271,7 @@ impl StyleVisuel {
 }
 
 /// Réglages du ciel physique d'une image.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CielRendu {
     pub brume: f32,
     pub nuages: f32,
@@ -279,6 +284,7 @@ pub struct CielRendu {
     pub exposition: Option<f32>,
 }
 
+#[derive(Clone, PartialEq)]
 pub struct FrameParams {
     pub mvp: Mat4,
     pub eye: Vec3,
@@ -500,6 +506,7 @@ impl Renderer {
         // fond de ciel : sans tampon de sommets ni écriture de profondeur
         let pipeline_ciel = scene("ciel", "vs_ciel", &[], "fs_ciel", true, true);
         let pipeline_herbe = scene("herbe", "vs_herbe", &tampons_scene, "fs_herbe", true, false);
+        let pipeline_prepasse = crate::prepasse::pipeline(&device, &layout_scene, &module_scene, &tampons_scene, PROFONDEUR, COULEUR, echantillons);
         let pipeline_ombres_decoupe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("carte d'ombres découpée"),
             layout: Some(&layout_scene),
@@ -636,6 +643,7 @@ impl Renderer {
             echantillonneur_ciel,
             pipeline_ciel,
             pipeline_herbe,
+            pipeline_prepasse,
             ebo_herbe: index_vide("herbe"),
             ebo_ombres: [index_vide("ombres graphique"), index_vide("ombres réaliste")],
             n_ombres: [0, 0],
@@ -683,6 +691,7 @@ impl Renderer {
             passes: Vec::new(),
             cibles: None,
             texture_egui: None,
+            image_affichee: None,
             opaque,
             transparent,
             traits,
@@ -817,6 +826,7 @@ impl Renderer {
     /// Apparences de la scène : réglages par rang et images (couches renvoyées seulement
     /// si leur liste ou un fichier a changé).
     pub fn upload_apparences(&mut self, apparences: &[modele::Apparence], motifs: &[modele::DefinitionMotif]) {
+        self.image_affichee = None;
         if self.tuiles.iter().ne(motifs.iter().map(|m| &m.tuile)) {
             self.vue_tuiles = crate::tuiles_motifs::creer(&self.device, &self.queue, motifs);
             self.tuiles = motifs.iter().map(|m| m.tuile.clone()).collect();
@@ -878,6 +888,7 @@ impl Renderer {
     }
 
     pub fn upload_vertices(&mut self, v: &[Vertex], rendu: &[[u8; 4]], motifs: &[[u8; 4]], placements: &[[f32; 4]]) {
+        self.image_affichee = None;
         let (v, rendu, motifs) = if self.tient("Volumes 3D", size_of_val(v).max(20 * motifs.len())) { (v, rendu, motifs) } else { (&[][..], &[][..], &[][..]) };
         self.rangs_sommets = rendu.iter().map(|c| if (128..255).contains(&c[3]) { c[3] - 128 } else { 255 }).collect();
         self.style_sommets = motifs.iter().map(|m| if m[0] == 0 { m[3] } else { 0 }).collect();
@@ -954,6 +965,7 @@ impl Renderer {
     }
 
     pub fn upload_indices(&mut self, opaque: &[u32], transp: &[u32], lines: &[u32], aretes: &[u32]) {
+        self.image_affichee = None;
         self.indices_opaques = opaque.to_vec();
         let usage = wgpu::BufferUsages::INDEX;
         self.ebo_opaque = Self::tampon(&self.device, "opaques", as_bytes(opaque), usage);
@@ -967,6 +979,7 @@ impl Renderer {
 
     /// Tracé de la coupe du mode dessin : triangles (poché, contours) et traits (hachures).
     pub fn upload_coupe(&mut self, tris: &[Vertex], traits: &[Vertex]) {
+        self.image_affichee = None;
         let tout: Vec<Vertex> = tris.iter().chain(traits).copied().collect();
         self.sommets_coupe = Self::tampon(&self.device, "coupe", as_bytes(&tout), wgpu::BufferUsages::VERTEX);
         self.nul_coupe = Self::tampon(&self.device, "coupe sans rendu", &vec![0u8; 20 * tout.len()], wgpu::BufferUsages::VERTEX);
@@ -976,6 +989,7 @@ impl Renderer {
     /// Indices (triangles opaques, transparents, traits) de chaque passe ; une liste vide
     /// retire les passes.
     pub fn upload_passes(&mut self, passes: &[[Vec<u32>; 3]]) {
+        self.image_affichee = None;
         let mut liste = Vec::with_capacity(passes.len());
         for p in passes {
             let (traits, n_traits) = self.segments("traits de la fenêtre de vue", &p[2]);
@@ -1280,6 +1294,13 @@ impl Renderer {
             let mut passe = passe_couleur(&mut enc, false, true);
             passe.set_bind_group(0, &self.groupe_0, &decalage(PASSE_MODELE));
             passe.set_bind_group(1, &groupe_1, &[]);
+            // pré-passe de profondeur quand la lumière coûte (ciel, ombres, occultation)
+            if (realiste || p.soleil.is_some() || ao) && n_prof > 0 {
+                passe.set_pipeline(&self.pipeline_prepasse);
+                self.sommets_scene(&mut passe);
+                passe.set_index_buffer(ebo_prof.slice(..), wgpu::IndexFormat::Uint32);
+                passe.draw_indexed(0..n_prof, 0, 0..1);
+            }
             if p.ciel.is_some() && p.passes.is_empty() {
                 passe.set_pipeline(&self.pipeline_ciel);
                 passe.draw(0..3, 0..1);
@@ -1362,9 +1383,14 @@ impl Renderer {
                 None => self.texture_egui = Some(egui.register_native_texture(&self.device, &c.vue_resultat, wgpu::FilterMode::Nearest)),
             }
             self.cibles = Some(c);
+            self.image_affichee = None;
+        }
+        if self.image_affichee.as_ref().is_some_and(|(q, l, h)| q == p && *l == largeur && *h == hauteur) {
+            return self.texture_egui;
         }
         self.preparer(p, largeur, hauteur);
         self.rendre(self.cibles.as_ref()?, p);
+        self.image_affichee = Some((p.clone(), largeur, hauteur));
         self.texture_egui
     }
 

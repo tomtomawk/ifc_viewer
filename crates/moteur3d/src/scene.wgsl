@@ -31,7 +31,8 @@ struct Sommet {
 }
 
 struct Varie {
-    @builtin(position) clip: vec4f,
+    // invariante : même profondeur dans la pré-passe et pour les faces
+    @builtin(position) @invariant clip: vec4f,
     @location(0) pos: vec3f,
     @location(1) n: vec3f,
     @location(2) c: vec4f,
@@ -1055,6 +1056,15 @@ fn effet_apparence(r: i32, pr: Projection, n0: vec3f, n: vec3f, base: vec3f, vd:
         e.emis = carte(k, 8, uv, dx, dy).rgb * intensite(k, 8) * select(1.0, lum, p1.z > 0.0);
     }
     return e;
+}
+
+// pré-passe de profondeur (couleur non écrite) : mêmes fragments retirés que `fs_main`
+@fragment
+fn fs_prepasse(e: Varie) -> @location(0) vec4f {
+    if retire(e) {
+        discard;
+    }
+    return vec4f(0.0);
 }
 
 @fragment
