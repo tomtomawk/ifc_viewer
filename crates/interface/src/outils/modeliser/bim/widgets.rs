@@ -72,66 +72,68 @@ pub(crate) fn dupliquer_type_composant(p: &mut modele::Projet, source: &modele::
 }
 
 pub(crate) fn barre_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Projet) {
-    let niveaux = &p.niveaux;
     use modele::GenreBarre;
-    ui.horizontal(|ui| {
+    let poteau = b.genre == GenreBarre::Poteau;
+    // comme les propriétés d'un mur : chaque limite sur une ligne, niveau puis décalage
+    egui::Grid::new("barre_proprietes").num_columns(2).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
         ui.label("Nom");
-        ui.text_edit_singleline(&mut b.nom);
-    });
-    egui::ComboBox::from_id_salt("niveau_structure")
-        .selected_text(
-            niveaux
-                .iter()
-                .find(|n| n.id == b.niveau)
-                .map_or("Choisir un niveau", |n| n.nom.as_str()),
-        )
-        .show_ui(ui, |ui| {
-            for n in niveaux {
-                ui.selectable_value(&mut b.niveau, n.id.clone(), &n.nom);
+        ui.add(egui::TextEdit::singleline(&mut b.nom).desired_width(150.0));
+        ui.end_row();
+        ui.label(if poteau { "Niveau de base" } else { "Niveau de référence" });
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("niveau_structure")
+                .width(90.0)
+                .truncate()
+                .selected_text(p.niveau(&b.niveau).map_or("Choisir un niveau", |n| n.nom.as_str()))
+                .show_ui(ui, |ui| {
+                    for n in &p.niveaux {
+                        ui.selectable_value(&mut b.niveau, n.id.clone(), &n.nom);
+                    }
+                });
+            let info = if poteau { "Décalage de la base par rapport au niveau" } else { "Cote de l'arase au-dessus du niveau" };
+            // un poteau garde sa hauteur quand sa base bouge
+            let base = b.debut[2];
+            ui.add(egui::DragValue::new(&mut b.debut[2]).speed(10.0).dimensions()).on_hover_text(info);
+            if poteau {
+                b.fin[2] += b.debut[2] - base;
             }
         });
-    for (i, nom) in ["X départ", "Y départ", "Z départ (relatif au niveau)"]
-        .iter()
-        .enumerate()
-    {
-        ui.horizontal(|ui| {
-            ui.label(*nom);
-            ui.add(
-                egui::DragValue::new(&mut b.debut[i])
-                    .speed(10.0)
-                    .dimensions(),
-            );
-        });
-    }
-    if b.genre == GenreBarre::Poteau {
-        b.fin[0] = b.debut[0];
-        b.fin[1] = b.debut[1];
-        sommet_poteau_ui(ui, b, p);
-        ui.horizontal(|ui| {
-            ui.label("Rotation");
-            ui.add(
-                egui::DragValue::new(&mut b.rotation)
-                    .speed(1.0)
-                    .suffix(" °"),
-            );
-        });
-    } else {
-        b.fin[2] = b.debut[2];
-        for (i, nom) in ["X arrivée", "Y arrivée"].iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(*nom);
-                ui.add(egui::DragValue::new(&mut b.fin[i]).speed(10.0).dimensions());
-            });
+        ui.end_row();
+        if poteau {
+            ui.label("Contrainte haute");
+            sommet_poteau_ui(ui, b, p);
+            ui.end_row();
         }
-    }
-    ui.horizontal(|ui| {
+        let points: &[(&str, usize, bool)] = if poteau {
+            &[("X", 0, false), ("Y", 1, false)]
+        } else {
+            &[("X départ", 0, false), ("Y départ", 1, false), ("X arrivée", 0, true), ("Y arrivée", 1, true)]
+        };
+        for &(nom, i, fin) in points {
+            ui.label(nom);
+            let v = if fin { &mut b.fin[i] } else { &mut b.debut[i] };
+            ui.add(egui::DragValue::new(v).speed(10.0).dimensions());
+            ui.end_row();
+        }
+        if poteau {
+            ui.label("Rotation");
+            ui.add(egui::DragValue::new(&mut b.rotation).speed(1.0).suffix(" °"));
+            ui.end_row();
+        }
         ui.label("Type");
         crate::outils::modeliser::types_section::choix_type_section(ui, p, b.genre, &mut b.type_barre);
+        ui.end_row();
     });
+    if poteau {
+        b.fin[0] = b.debut[0];
+        b.fin[1] = b.debut[1];
+    } else {
+        b.fin[2] = b.debut[2];
+    }
 }
 
-/// Contrainte haute d'un poteau, comme celle d'un mur : sommet libre (Z relatif au
-/// niveau de base) ou attaché à un niveau avec un décalage.
+/// Contrainte haute d'un poteau, comme celle d'un mur, sur une ligne : niveau (ou
+/// Libre) puis décalage du sommet, ou hauteur si le sommet est libre.
 fn sommet_poteau_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Projet) {
     use modele::elements::poutre::SommetPoteau;
     let texte = b
@@ -139,7 +141,6 @@ fn sommet_poteau_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Projet
         .as_ref()
         .map_or("Libre".to_string(), |s| p.niveau(&s.niveau).map_or(s.niveau.clone(), |n| n.nom.clone()));
     ui.horizontal(|ui| {
-        ui.label("Contrainte haute");
         egui::ComboBox::from_id_salt("poteau_sommet").width(90.0).truncate().selected_text(texte).show_ui(ui, |ui| {
             if ui.selectable_label(b.sommet.is_none(), "Libre (hauteur)").clicked() {
                 b.sommet = None;
@@ -151,15 +152,20 @@ fn sommet_poteau_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Projet
                 }
             }
         });
-    });
-    ui.horizontal(|ui| match &mut b.sommet {
-        Some(s) => {
-            ui.label("Décalage du sommet");
-            ui.add(egui::DragValue::new(&mut s.decalage).speed(10.0).dimensions());
-        }
-        None => {
-            ui.label("Z sommet (relatif au niveau)");
-            ui.add(egui::DragValue::new(&mut b.fin[2]).speed(10.0).dimensions());
+        match &mut b.sommet {
+            Some(s) => {
+                ui.add(egui::DragValue::new(&mut s.decalage).speed(10.0).dimensions())
+                    .on_hover_text("Décalage du sommet par rapport au niveau");
+            }
+            None => {
+                let mut hauteur = b.fin[2] - b.debut[2];
+                if ui.add(egui::DragValue::new(&mut hauteur).speed(10.0).range(1.0..=f64::MAX).dimensions())
+                    .on_hover_text("Hauteur du poteau")
+                    .changed()
+                {
+                    b.fin[2] = b.debut[2] + hauteur;
+                }
+            }
         }
     });
 }

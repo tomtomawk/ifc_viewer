@@ -112,8 +112,16 @@ fn selecteur_limite(_: &mut Application, ui: &mut egui::Ui, _: &str) {
 fn selecteur_quadrillage(_: &mut Application, ui: &mut egui::Ui, _: &str) {
     entete_generique(ui, "Quadrillage", None);
 }
-fn selecteur_poteau(_: &mut Application, ui: &mut egui::Ui, _: &str) {
-    entete_generique(ui, "Poteau", Some("Section rectangulaire"));
+/// Poteau ou poutre : genre et type de section.
+fn selecteur_poteau(a: &mut Application, ui: &mut egui::Ui, id: &str) {
+    let Some((p, _)) = &a.natif else { return };
+    let Some(b) = p.barres.iter().find(|b| b.id == id) else { return };
+    let section = p.type_barre(b).map(|t| t.nom.as_str());
+    entete_generique(ui, nom_barre(b), section);
+}
+
+fn nom_barre(b: &modele::Barre) -> &'static str {
+    if b.genre == modele::GenreBarre::Poteau { "Poteau" } else { "Poutre" }
 }
 /// Coupe ou élévation : type de vue du projet (même liste qu'à la création, de la même
 /// sorte) ; le type choisi donne aussi son échelle.
@@ -519,7 +527,7 @@ fn parametres_poteau(a: &mut Application, ui: &mut egui::Ui, id: &str) {
         if a.bim.barre_editee.as_ref().is_none_or(|b| b.id != original.id) {
             a.bim.barre_editee = Some(original.clone());
         }
-        titre_parametres(ui, "Poteau");
+        titre_parametres(ui, nom_barre(original));
         ui.scope(|ui| {
             let Some(b) = a.bim.barre_editee.as_mut() else { return };
             let avant = serde_json::to_string(&*b).ok();

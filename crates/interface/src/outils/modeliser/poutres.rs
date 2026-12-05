@@ -239,15 +239,21 @@ impl Application {
         }
         crate::zones::palette_creation::titre_parametres(ui, "Poutre");
         let actuel = r.niveau.clone().or(niveau_vue.clone());
-        egui::ComboBox::from_label("Niveau de référence").selected_text(actuel.as_ref().and_then(|id| niveaux.iter().find(|n| &n.id == id)).map_or("—", |n| n.nom.as_str())).show_ui(ui, |ui| {
-            for n in &niveaux { if ui.selectable_label(actuel.as_ref() == Some(&n.id), &n.nom).clicked() { r.niveau = Some(n.id.clone()); } }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Décalage");
-            ui.add(egui::DragValue::new(&mut r.decalage).speed(10.0).dimensions()).on_hover_text("Cote de l'arase choisie au-dessus du niveau de référence");
-        });
-        egui::ComboBox::from_label("Arase").selected_text(r.arase.libelle()).show_ui(ui, |ui| {
-            for a in Arase::TOUTES { ui.selectable_value(&mut r.arase, a, a.libelle()); }
+        // niveau et décalage sur une ligne, comme les limites d'un mur
+        egui::Grid::new("grille_creation_poutre").num_columns(2).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
+            ui.label("Niveau");
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("niveau_poutre").width(90.0).truncate().selected_text(actuel.as_ref().and_then(|id| niveaux.iter().find(|n| &n.id == id)).map_or("—", |n| n.nom.as_str())).show_ui(ui, |ui| {
+                    for n in &niveaux { if ui.selectable_label(actuel.as_ref() == Some(&n.id), &n.nom).clicked() { r.niveau = Some(n.id.clone()); } }
+                });
+                ui.add(egui::DragValue::new(&mut r.decalage).speed(10.0).dimensions()).on_hover_text("Cote de l'arase choisie au-dessus du niveau de référence");
+            });
+            ui.end_row();
+            ui.label("Arase");
+            egui::ComboBox::from_id_salt("arase_poutre").selected_text(r.arase.libelle()).show_ui(ui, |ui| {
+                for a in Arase::TOUTES { ui.selectable_value(&mut r.arase, a, a.libelle()); }
+            });
+            ui.end_row();
         });
     }
 }
