@@ -479,7 +479,15 @@ impl Application {
         let params = self.frame_params(aspect);
         let ppp = ui.ctx().pixels_per_point();
         let (largeur, hauteur) = ((rect.width() * ppp).round() as u32, (rect.height() * ppp).round() as u32);
-        if largeur > 0 && hauteur > 0 && let Some(id) = self.renderer.as_mut().and_then(|r| r.paint(&params, largeur, hauteur)) {
+        // caméra en mouvement, rendu coûteux : résolution réduite, pleine résolution à
+        // l'arrêt (image redemandée)
+        let navigation = self.options.navigation_reduite
+            && (self.style == StyleVisuel::Realiste || params.soleil.is_some() || params.ao.is_some())
+            && self.mvp_precedente.replace(params.mvp).is_some_and(|m| m != params.mvp);
+        if navigation {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
+        }
+        if largeur > 0 && hauteur > 0 && let Some(id) = self.renderer.as_mut().and_then(|r| r.paint(&params, largeur, hauteur, navigation)) {
             ui.painter().image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
         }
         self.dessiner_poignees_annotation(ui, rect, mode_trace && !poignee_annotation);

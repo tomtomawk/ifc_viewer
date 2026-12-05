@@ -26,7 +26,7 @@ Profondeur de la vue inversée : effacer à `LOIN_INVERSE`, comparer avec `COMPA
 
 Apparences (`scene.wgsl`) : `effet_apparence` reçoit une `Projection` ; les faces verticales courbes passent par `effet_courbe` (projections sur les plans verticaux des axes). Herbe : `fs_herbe` / `brin_herbe`, `COUCHES_HERBE` couches dessinées par instances, trois réseaux de cellules tournés (pas de rangs).
 
-`MAX_APPARENCES` est dans `noyau::constantes` et en dur dans `scene.wgsl` : les deux valeurs doivent rester égales. Les tests `shader_*_valide` valident les shaders (naga) sans GPU. Le rendu lui-même ne se teste pas sans affichage. `paint` ne redessine pas tant que `FrameParams` et la taille ne changent pas (`image_affichee`) : toute méthode qui envoie des données au GPU remet `image_affichee` à `None`. `gpu.rs` dépasse 600 lignes (`Renderer` à un seul `impl`) : ne pas l'agrandir. `TAILLE_OMBRES` vaut 2048 en wasm32 (4096 sur poste) : la mémoire GPU d'un onglet est comptée.
+`MAX_APPARENCES` est dans `noyau::constantes` et en dur dans `scene.wgsl` : les deux valeurs doivent rester égales. Les tests `shader_*_valide` valident les shaders (naga) sans GPU. Le rendu lui-même ne se teste pas sans affichage. `paint` garde deux affichages (pleine résolution, résolution réduite de la navigation : 1,5 mégapixel au plus, agrandie avec filtrage) et ne redessine pas tant que `FrameParams` et la taille ne changent pas (`Affichage::image`) : toute méthode qui envoie des données au GPU oublie ces images. `gpu.rs` dépasse 600 lignes (`Renderer` à un seul `impl`) : ne pas l'agrandir. `TAILLE_OMBRES` vaut 2048 en wasm32 (4096 sur poste) : la mémoire GPU d'un onglet est comptée.
 
 ## Quand modifier ici
 

@@ -166,7 +166,7 @@ impl Application {
         renderer.upload_coupe(coupe.0, coupe.1);
         renderer.upload_passes(&[]);
         let ppp = ui.ctx().pixels_per_point();
-        let id = renderer.paint(&params, (rect.width() * ppp).max(1.0) as u32, (rect.height() * ppp).max(1.0) as u32)?;
+        let id = renderer.paint(&params, (rect.width() * ppp).max(1.0) as u32, (rect.height() * ppp).max(1.0) as u32, false)?;
         Some(egui::Shape::image(id, rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE))
     }
 

@@ -315,6 +315,9 @@ impl Application {
                                 "theme_interface" => {
                                     o.theme_interface=serde_json::from_value(v.clone()).map_err(|e|e.to_string())?
                                 }
+                                "navigation_reduite" => {
+                                    o.navigation_reduite = v.as_bool().ok_or("Booléen navigation_reduite requis")?
+                                }
                                 "selection_faces_vues" => {
                                     o.selection_faces_vues = v.as_bool().ok_or("Booléen selection_faces_vues requis")?
                                 }

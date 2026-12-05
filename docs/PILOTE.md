@@ -247,6 +247,7 @@ Raccourcis existants :
 `options` accepte aussi `delai_accrochage` (secondes, 0.8 par défaut) et
 `raccourcis` (carte identifiant de commande → touche/séquence). Exemple :
 `options {"delai_accrochage":0.8,"raccourcis":{"mur":"MW"}}`.
+`navigation_reduite` (booléen, vrai par défaut) : vue 3D rendue à 1,5 mégapixel au plus pendant la navigation en style Réaliste ou avec ombres, pleine résolution à l'arrêt.
 `raccourcis` liste les commandes, catégories, valeurs par défaut et valeurs actives.
 Les doublons, préfixes ambigus et touches inconnues sont refusés avant toute écriture.
 

@@ -577,6 +577,8 @@ pub struct Application {
     attente_ouverture: Vec<Sender<String>>,
     /// Zone de la vue 3D dans la fenêtre (points), pour les captures.
     rect_vue: egui::Rect,
+    /// Matrice de la vue à l'image précédente : la caméra bouge (navigation) si elle change.
+    mvp_precedente: Option<glam::Mat4>,
     /// Passes des fenêtres de vue de la feuille ouverte, et leurs objets (catégories
     /// masquées comprises).
     passes_feuille: Vec<PasseFeuille>,
@@ -823,6 +825,7 @@ impl Application {
             saisie_pilote_image: false,
             attente_ouverture: Vec::new(),
             rect_vue: egui::Rect::NOTHING,
+            mvp_precedente: None,
             passes_feuille: Vec::new(),
             objets_feuille: Vec::new(),
             style: StyleVisuel::Graphique,

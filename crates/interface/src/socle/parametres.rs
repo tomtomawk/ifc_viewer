@@ -131,6 +131,9 @@ impl Application {
                                 ui.label("Les épaisseurs des plumes sont enregistrées dans le projet ouvert.");
                                 if ui.add_enabled(self.natif.is_some(),egui::Button::new("Modifier les 12 épaisseurs de traits…")).clicked(){self.editeur_plumes=self.natif.as_ref().map(|(p,_)|p.epaisseurs_plumes());}
                                 ui.label(RichText::new("Les styles visuels, ombres et échelles restent réglables dans la barre de la vue.").small().weak());
+                                ui.add_space(12.0);
+                                ui.checkbox(&mut p.brouillon.navigation_reduite,"Résolution réduite pendant la navigation 3D");
+                                ui.label(RichText::new("Style Réaliste ou ombres : la vue 3D est rendue à 1,5 mégapixel au plus pendant l'orbite, le panoramique et le zoom, puis en pleine résolution à l'arrêt.").small().weak());
                             }
                             "gabarit"=>{
                                 ui.heading("Gabarit de départ");ui.add_space(10.0);

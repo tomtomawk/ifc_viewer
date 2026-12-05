@@ -71,12 +71,15 @@ pub struct Options {
     /// Mémoire de l'historique d'annulation de chaque document (Mo) : au-delà, les étapes
     /// les plus anciennes sont oubliées (10 restent toujours).
     pub historique_mo: u32,
+    /// Vue 3D rendue à résolution réduite pendant la navigation (style Réaliste, ombres) ;
+    /// pleine résolution à l'arrêt de la caméra.
+    pub navigation_reduite: bool,
     /// Gabarit choisi (None : gabarit par défaut embarqué).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gabarit: Option<PathBuf>,
 }
 impl Default for Options {
-    fn default()->Self {Self{theme_interface:ThemeInterface::default(),navigation_ifc:false,selection_faces_vues:true,unite:Unite::default(),gabarit:None,delai_accrochage:0.8,historique_mo:64,raccourcis:Default::default()}}
+    fn default()->Self {Self{theme_interface:ThemeInterface::default(),navigation_ifc:false,selection_faces_vues:true,unite:Unite::default(),gabarit:None,delai_accrochage:0.8,historique_mo:64,navigation_reduite:true,raccourcis:Default::default()}}
 }
 
 /// `%APPDATA%\bimedit\options.json`, `$XDG_CONFIG_HOME/bimedit/options.json` ou `~/.config/bimedit/options.json`.

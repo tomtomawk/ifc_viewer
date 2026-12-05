@@ -194,11 +194,8 @@ pub struct Renderer {
     copie_vide: wgpu::TextureView,
     passes: Vec<Passe>,
     /// Image de la vue et son identifiant egui.
-    cibles: Option<Cibles>,
-    texture_egui: Option<egui::TextureId>,
-    /// Réglages et taille de l'image affichée : la vue n'est pas redessinée tant qu'ils
-    /// ne changent pas (survol de l'interface) ; oubliés à chaque envoi de données.
-    image_affichee: Option<(FrameParams, u32, u32)>,
+    /// Pleine résolution, puis résolution réduite de la navigation.
+    affichages: [Affichage; 2],
     /// Apparences : images en couches, échantillonneur répété, réglages par rang ; images
     /// chargées (chemin, date) et couches envoyées.
     vue_apparences: wgpu::TextureView,
@@ -268,6 +265,16 @@ impl StyleVisuel {
     pub fn papier(self) -> bool {
         self == StyleVisuel::Graphique
     }
+}
+
+/// Image affichée par egui : cibles, identifiant egui, réglages et taille de la
+/// dernière image (la vue n'est pas redessinée tant qu'ils ne changent pas : survol de
+/// l'interface ; oubliés à chaque envoi de données).
+#[derive(Default)]
+struct Affichage {
+    cibles: Option<Cibles>,
+    texture: Option<egui::TextureId>,
+    image: Option<(FrameParams, u32, u32)>,
 }
 
 /// Réglages du ciel physique d'une image.
@@ -689,9 +696,7 @@ impl Renderer {
             nul_coupe: vide("coupe sans rendu"),
             n_coupe: [0, 0],
             passes: Vec::new(),
-            cibles: None,
-            texture_egui: None,
-            image_affichee: None,
+            affichages: Default::default(),
             opaque,
             transparent,
             traits,
@@ -826,7 +831,7 @@ impl Renderer {
     /// Apparences de la scène : réglages par rang et images (couches renvoyées seulement
     /// si leur liste ou un fichier a changé).
     pub fn upload_apparences(&mut self, apparences: &[modele::Apparence], motifs: &[modele::DefinitionMotif]) {
-        self.image_affichee = None;
+        self.affichages.iter_mut().for_each(|a| a.image = None);
         if self.tuiles.iter().ne(motifs.iter().map(|m| &m.tuile)) {
             self.vue_tuiles = crate::tuiles_motifs::creer(&self.device, &self.queue, motifs);
             self.tuiles = motifs.iter().map(|m| m.tuile.clone()).collect();
@@ -888,7 +893,7 @@ impl Renderer {
     }
 
     pub fn upload_vertices(&mut self, v: &[Vertex], rendu: &[[u8; 4]], motifs: &[[u8; 4]], placements: &[[f32; 4]]) {
-        self.image_affichee = None;
+        self.affichages.iter_mut().for_each(|a| a.image = None);
         let (v, rendu, motifs) = if self.tient("Volumes 3D", size_of_val(v).max(20 * motifs.len())) { (v, rendu, motifs) } else { (&[][..], &[][..], &[][..]) };
         self.rangs_sommets = rendu.iter().map(|c| if (128..255).contains(&c[3]) { c[3] - 128 } else { 255 }).collect();
         self.style_sommets = motifs.iter().map(|m| if m[0] == 0 { m[3] } else { 0 }).collect();
@@ -965,7 +970,7 @@ impl Renderer {
     }
 
     pub fn upload_indices(&mut self, opaque: &[u32], transp: &[u32], lines: &[u32], aretes: &[u32]) {
-        self.image_affichee = None;
+        self.affichages.iter_mut().for_each(|a| a.image = None);
         self.indices_opaques = opaque.to_vec();
         let usage = wgpu::BufferUsages::INDEX;
         self.ebo_opaque = Self::tampon(&self.device, "opaques", as_bytes(opaque), usage);
@@ -979,7 +984,7 @@ impl Renderer {
 
     /// Tracé de la coupe du mode dessin : triangles (poché, contours) et traits (hachures).
     pub fn upload_coupe(&mut self, tris: &[Vertex], traits: &[Vertex]) {
-        self.image_affichee = None;
+        self.affichages.iter_mut().for_each(|a| a.image = None);
         let tout: Vec<Vertex> = tris.iter().chain(traits).copied().collect();
         self.sommets_coupe = Self::tampon(&self.device, "coupe", as_bytes(&tout), wgpu::BufferUsages::VERTEX);
         self.nul_coupe = Self::tampon(&self.device, "coupe sans rendu", &vec![0u8; 20 * tout.len()], wgpu::BufferUsages::VERTEX);
@@ -989,7 +994,7 @@ impl Renderer {
     /// Indices (triangles opaques, transparents, traits) de chaque passe ; une liste vide
     /// retire les passes.
     pub fn upload_passes(&mut self, passes: &[[Vec<u32>; 3]]) {
-        self.image_affichee = None;
+        self.affichages.iter_mut().for_each(|a| a.image = None);
         let mut liste = Vec::with_capacity(passes.len());
         for p in passes {
             let (traits, n_traits) = self.segments("traits de la fenêtre de vue", &p[2]);
@@ -1372,26 +1377,33 @@ impl Renderer {
     }
 
     /// Image de la vue (pixels) affichable par egui ; recréée quand la taille change.
-    pub fn paint(&mut self, p: &FrameParams, largeur: u32, hauteur: u32) -> Option<egui::TextureId> {
+    /// `navigation` (caméra en mouvement) : rendue à 1,5 mégapixel au plus (la moitié de
+    /// chaque côté au moins), agrandie par egui avec filtrage.
+    pub fn paint(&mut self, p: &FrameParams, largeur: u32, hauteur: u32, navigation: bool) -> Option<egui::TextureId> {
         let max = self.device.limits().max_texture_dimension_2d;
-        let (largeur, hauteur) = (largeur.clamp(1, max), hauteur.clamp(1, max));
-        if self.cibles.as_ref().is_none_or(|c| c.largeur != largeur || c.hauteur != hauteur) {
+        let echelle = if navigation { (1.5e6 / (largeur as f64 * hauteur as f64).max(1.0)).sqrt().clamp(0.5, 1.0) } else { 1.0 };
+        let reduire = |x: u32| ((x as f64 * echelle).round() as u32).clamp(1, max);
+        let (largeur, hauteur) = (reduire(largeur), reduire(hauteur));
+        let k = usize::from(echelle < 1.0);
+        if self.affichages[k].cibles.as_ref().is_none_or(|c| c.largeur != largeur || c.hauteur != hauteur) {
             let c = self.cibles(largeur, hauteur);
+            let filtre = if k == 1 { wgpu::FilterMode::Linear } else { wgpu::FilterMode::Nearest };
+            let a = &mut self.affichages[k];
             let mut egui = self.egui.write();
-            match self.texture_egui {
-                Some(id) => egui.update_egui_texture_from_wgpu_texture(&self.device, &c.vue_resultat, wgpu::FilterMode::Nearest, id),
-                None => self.texture_egui = Some(egui.register_native_texture(&self.device, &c.vue_resultat, wgpu::FilterMode::Nearest)),
+            match a.texture {
+                Some(id) => egui.update_egui_texture_from_wgpu_texture(&self.device, &c.vue_resultat, filtre, id),
+                None => a.texture = Some(egui.register_native_texture(&self.device, &c.vue_resultat, filtre)),
             }
-            self.cibles = Some(c);
-            self.image_affichee = None;
+            a.cibles = Some(c);
+            a.image = None;
         }
-        if self.image_affichee.as_ref().is_some_and(|(q, l, h)| q == p && *l == largeur && *h == hauteur) {
-            return self.texture_egui;
+        if self.affichages[k].image.as_ref().is_some_and(|(q, l, h)| q == p && *l == largeur && *h == hauteur) {
+            return self.affichages[k].texture;
         }
         self.preparer(p, largeur, hauteur);
-        self.rendre(self.cibles.as_ref()?, p);
-        self.image_affichee = Some((p.clone(), largeur, hauteur));
-        self.texture_egui
+        self.rendre(self.affichages[k].cibles.as_ref()?, p);
+        self.affichages[k].image = Some((p.clone(), largeur, hauteur));
+        self.affichages[k].texture
     }
 
     /// Rendu hors écran en pixels RGBA opaques, ligne du haut en premier : captures du
