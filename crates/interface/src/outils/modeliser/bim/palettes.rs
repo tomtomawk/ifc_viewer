@@ -46,7 +46,8 @@ impl Application {
 
     pub(crate) fn parametres_composant(&mut self, ui: &mut egui::Ui) {
         titre_parametres(ui, "Composant");
-        parametres_placement(ui, "outil_composant", &mut self.bim.composant);
+        let niveau = self.nom_niveau_vue();
+        parametres_placement(ui, "outil_composant", &mut self.bim.composant, &niveau);
     }
 
     /// Arbre : famille de la catégorie Végétation (ses dimensions sont celles du type).
@@ -56,7 +57,8 @@ impl Application {
 
     pub(crate) fn parametres_arbre(&mut self, ui: &mut egui::Ui) {
         titre_parametres(ui, "Arbre");
-        parametres_placement(ui, "outil_arbre", &mut self.bim.vegetal);
+        let niveau = self.nom_niveau_vue();
+        parametres_placement(ui, "outil_arbre", &mut self.bim.vegetal, &niveau);
     }
 
     /// Pièce : famille d'étiquette.
@@ -133,14 +135,25 @@ impl Application {
     }
 }
 
-/// Rotation et décalage du composant à placer.
-fn parametres_placement(ui: &mut egui::Ui, id: &str, c: &mut modele::Composant) {
+impl Application {
+    /// Nom du niveau de la vue, où se placent composants, arbres et garde-corps.
+    pub(crate) fn nom_niveau_vue(&self) -> String {
+        let p = self.natif.as_ref().map(|(p, _)| p);
+        self.niveau_vue_native().and_then(|id| p?.niveau(&id).map(|n| n.nom.clone())).unwrap_or_else(|| "Niveau de la vue".into())
+    }
+}
+
+/// Niveau (celui de la vue) et décalage sur une ligne, puis rotation du composant à placer.
+fn parametres_placement(ui: &mut egui::Ui, id: &str, c: &mut modele::Composant, niveau: &str) {
     egui::Grid::new(id).num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+        ui.label("Niveau");
+        ui.horizontal(|ui| {
+            ui.label(niveau).on_hover_text("Niveau de la vue : le composant s'y place");
+            ui.add(egui::DragValue::new(&mut c.decalage).speed(10.0).dimensions()).on_hover_text("Hauteur par rapport au niveau de la vue");
+        });
+        ui.end_row();
         ui.label("Rotation");
         ui.add(egui::DragValue::new(&mut c.rotation).speed(1.0).suffix(" °"));
-        ui.end_row();
-        ui.label("Décalage").on_hover_text("Hauteur par rapport au niveau de la vue");
-        ui.add(egui::DragValue::new(&mut c.decalage).speed(10.0).dimensions());
         ui.end_row();
     });
 }

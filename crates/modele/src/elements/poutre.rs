@@ -230,21 +230,21 @@ pub fn axe_reel(a: DVec2, b: DVec2, largeur: f64, justification: Justification) 
 }
 
 /// Solide d'une poutre (mm, repère du projet) : section extrudée le long de son axe,
-/// justifiée en plan et calée sur son arase.
+/// justifiée en plan et calée sur son arase. Poutre inclinée (`debut[2]` ≠ `fin[2]`) :
+/// la section reste verticale et monte linéairement de la cote de départ à celle
+/// d'arrivée (coupes d'about d'aplomb).
 pub fn solide(p: &Projet, b: &Barre) -> Result<Vec<[DVec3; 3]>, String> {
     debug_assert_eq!(b.genre, GenreBarre::Poutre);
     let z = p.niveau(&b.niveau).ok_or("Niveau de la structure absent.")?.altitude;
     if b.debut.iter().chain(&b.fin).any(|v| !v.is_finite()) {
         return Err("Dimensions de structure non valides.".into());
     }
-    if (b.fin[2] - b.debut[2]).abs() > 1e-6 {
-        return Err("La poutre doit être horizontale et avoir une longueur positive.".into());
-    }
     let (a, f) = (DVec2::new(b.debut[0], b.debut[1]), DVec2::new(b.fin[0], b.fin[1]));
     let (largeur, h, contour) = section(p, b)?;
-    let (a, f) = axe_reel(a, f, largeur, b.pose.justification).ok_or("La poutre doit être horizontale et avoir une longueur positive.")?;
+    let (a, f) = axe_reel(a, f, largeur, b.pose.justification).ok_or("La poutre doit avoir une longueur en plan positive.")?;
     let dir = (f - a).normalize();
     let longueur = a.distance(f);
+    let pente = (b.fin[2] - b.debut[2]) / longueur;
     // repère de la section : x vers la gauche du tracé, y vers le haut, z le long de l'axe
     let (ux, uy, uz) = (dir.perp().extend(0.0), DVec3::Z, dir.extend(0.0));
     let origine = a.extend(z + b.debut[2] + b.pose.arase.bas(h) + h / 2.0);
@@ -259,7 +259,7 @@ pub fn solide(p: &Projet, b: &Barre) -> Result<Vec<[DVec3; 3]>, String> {
             let coupe = if q.z == 0.0 { debut } else { fin };
             let fraction = q.x / largeur + 0.5;
             let avance = coupe[0] + fraction * (coupe[1] - coupe[0]);
-            origine + ux * q.x + uy * q.y + uz * (q.z + avance)
+            origine + ux * q.x + uy * q.y + uz * (q.z + avance) + DVec3::Z * (pente * (q.z + avance))
         }))
         .collect())
 }
@@ -353,6 +353,22 @@ mod tests {
         b.debut[2] += 1000.;
         b.fin[2] += 1000.;
         assert_eq!(etendue(&solide(&p, &b).unwrap()).0.y, 0.);
+    }
+
+    /// Poutre inclinée : décalages de départ et d'arrivée différents ; section d'aplomb
+    /// qui monte linéairement, volume = section × longueur en plan.
+    #[test]
+    fn poutre_inclinee_entre_deux_decalages() {
+        let p = projet();
+        let mut b = poutre(&p, "t", PosePoutre::default(), 2500.0);
+        b.fin[2] = 3500.0;
+        let t = solide(&p, &b).unwrap();
+        assert!((volume(&t) - 4000.0 * 200.0 * 500.0).abs() < 1.0);
+        let (mn, mx) = etendue(&t);
+        assert!((mn.z - 2250.0).abs() < 1e-6 && (mx.z - 3750.0).abs() < 1e-6, "{mn} {mx}");
+        // dessus au départ et à l'arrivée : cote + demi-hauteur (arase à l'axe)
+        assert!(t.iter().flatten().any(|v| v.distance(DVec3::new(0.0, 100.0, 2750.0)) < 1e-6));
+        assert!(t.iter().flatten().any(|v| v.distance(DVec3::new(4000.0, 100.0, 3750.0)) < 1e-6));
     }
 
     /// Profil de famille : contour mis à l'encombrement du type ; volume positif.

@@ -66,7 +66,7 @@ Comportement attendu de chaque fonction : `docs/MODIFICATION.md`.
 | M12 | Outils Symbole et Légende : boutons présents, désactivés | P2 | `crates/interface/src/zones/ruban/affichage.rs:100-103` |
 | M14 | Créer à l'identique : menuiseries à géométrie importée et pentes différentes par arête | P3 | `docs/EDITION.md` |
 | M15 | Toitures concaves à pentes différentes par arête (aujourd'hui refusées) | P3 | `docs/EDITION.md` |
-| M16 | Poutres inclinées (aujourd'hui horizontales seulement) ; sections circulaires de poteau et de poutre : les profils des types de section n'acceptent que des côtés droits (`Profil::points` lit les sommets de la polyligne, pas ses arcs) | P2 | `crates/modele/src/famille/profil.rs`, `crates/modele/src/elements/poutre.rs`, `docs/EDITION.md` |
+| M16 | Poutres inclinées : section perpendiculaire à l'axe (aujourd'hui d'aplomb, cisaillée) ; sections circulaires de poteau et de poutre : les profils des types de section n'acceptent que des côtés droits (`Profil::points` lit les sommets de la polyligne, pas ses arcs) | P2 | `crates/modele/src/famille/profil.rs`, `crates/modele/src/elements/poutre.rs`, `docs/EDITION.md` |
 | M17 | Feuilles natives en onglets de dessin éditables | P2 | `docs/EDITION.md` |
 | M19 | Palette de commandes ; aide contextuelle | P3 | — |
 | M24 | Escalier balancé en cours de tracé : tant que la volée après le dernier tournant est courte, sa zone de balancement est bornée à la moitié de cette volée et l'aperçu passe en rouge (giron de rive < 100 mm) jusqu'à ce que la volée s'allonge ; ne pas borner la zone par la volée en cours pendant le tracé | P3 | `crates/interface/src/outils/modeliser/escalier.rs` (`apercu_escalier_balance`), `crates/modele/src/elements/escalier_balance.rs` |

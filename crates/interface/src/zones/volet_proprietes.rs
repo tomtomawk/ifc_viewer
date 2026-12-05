@@ -75,14 +75,15 @@ impl Application {
             }
             if !ids.is_empty() { ui.add_space(8.0); ui.separator(); ui.add_space(4.0); }
             // occurrence sélectionnée : son type ; la création passe par la palette de création
-            if !ids.is_empty() && self.selecteur_garde_corps(ui, &ids) { return; }
+            // (garde-corps : son sélecteur remplace celui des types ; ses propriétés suivent)
+            let selecteur_garde_corps = !ids.is_empty() && self.selecteur_garde_corps(ui, &ids);
             // Le type vient immédiatement après Phase / Sous-projet / Variante,
             // au même emplacement que pendant la création d'un mur.
             // tracé en cours, trait sélectionné : Propriétés montre ce trait, pas l'objet
             if self.proprietes_segment_edition(ui) { return; }
             // Un seul sélecteur pendant les créations successives : celui de l'outil.
             let selecteur_creation = matches!(self.onglet_ruban, OngletRuban::Modeliser | OngletRuban::Modifier) && self.ruban_edition.selecteur_creation_actif();
-            if !selecteur_creation && self.jeu_actif().is_none() && (!ids.is_empty() || !self.ruban_edition.mur_actif())
+            if !selecteur_creation && !selecteur_garde_corps && self.jeu_actif().is_none() && (!ids.is_empty() || !self.ruban_edition.mur_actif())
                 && let Some(projet)=self.selecteur_type_selection(ui)
                     && let Err(e)=self.appliquer_projet(projet) {self.error=Some(e);}
             let formes = self.proprietes_formes_2d(ui, &ids);

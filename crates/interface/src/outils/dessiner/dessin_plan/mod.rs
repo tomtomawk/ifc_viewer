@@ -141,6 +141,9 @@ pub(crate) struct EtatDessin2D {
     terrain_cotes: Vec<f64>,
     terrain_points: Vec<[f64; 3]>,
     pub(crate) terrain_altitude: f64,
+    /// Niveau dont la palette montre le décalage (cote = NGF du niveau + décalage) ;
+    /// None : la cote NGF elle-même.
+    pub(crate) terrain_niveau: Option<String>,
     /// Terrain existant repris par Modifier tracé (identifiant, nom), type choisi.
     terrain_modifie: Option<(String, String)>,
     pub(crate) terrain_type: Option<String>,

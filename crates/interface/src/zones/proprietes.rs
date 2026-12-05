@@ -3,6 +3,12 @@ use crate::*;
 
 /// Talus d'une arête de terre-plein : pente en % (0 : sans talus) puis case Remblayer
 /// (deux cellules). Retourne vrai si l'arête a changé.
+/// Largeur d'une liste de niveaux suivie, sur la même ligne, de son décalage : le
+/// champ du décalage (~76 px) reste visible quand la colonne des libellés est large.
+pub(crate) fn largeur_niveau(ui: &egui::Ui) -> f32 {
+    (ui.available_width() - 80.0).clamp(48.0, 110.0)
+}
+
 pub(crate) fn champs_talus(ui: &mut egui::Ui, d: &mut modele::Dalle, c: usize, k: usize) -> bool {
     use modele::elements::terre_plein as tp;
     let mut change = false;
@@ -275,14 +281,14 @@ impl Application {
             let mut e = e.clone();
             let mut change = false;
             ui.label(RichText::new(format!("Escalier · {}", e.nom)).strong());
-            egui::Grid::new("proprietes_escalier").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+            egui::Grid::new("proprietes_escalier").num_columns(2).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
                 ui.label("Nom");
                 change |= ui.text_edit_singleline(&mut e.nom).lost_focus();
                 ui.end_row();
                 let nom_niveau = |id: &str| projet.niveau(id).map_or(String::new(), |n| n.nom.clone());
                 ui.label("Niveau de base");
                 ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("escalier_niveau").width(90.0).truncate().selected_text(nom_niveau(&e.niveau)).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("escalier_niveau").width(largeur_niveau(ui)).truncate().selected_text(nom_niveau(&e.niveau)).show_ui(ui, |ui| {
                         for n in &projet.niveaux {
                             change |= ui.selectable_value(&mut e.niveau, n.id.clone(), &n.nom).changed();
                         }
@@ -292,7 +298,7 @@ impl Application {
                 ui.end_row();
                 ui.label("Niveau d'arrivée");
                 ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("escalier_haut").width(90.0).truncate().selected_text(e.niveau_haut.as_deref().map_or("Libre".to_string(), nom_niveau)).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("escalier_haut").width(largeur_niveau(ui)).truncate().selected_text(e.niveau_haut.as_deref().map_or("Libre".to_string(), nom_niveau)).show_ui(ui, |ui| {
                         change |= ui.selectable_value(&mut e.niveau_haut, None, "Hauteur libre").changed();
                         for n in &projet.niveaux {
                             change |= ui.selectable_value(&mut e.niveau_haut, Some(n.id.clone()), &n.nom).changed();
@@ -346,7 +352,7 @@ impl Application {
             let mut g = g.clone();
             let mut change = false;
             ui.label(RichText::new(format!("Garde-corps · {}", g.nom)).strong());
-            egui::Grid::new("proprietes_garde_corps").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+            egui::Grid::new("proprietes_garde_corps").num_columns(2).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
                 ui.label("Nom");
                 change |= ui.text_edit_singleline(&mut g.nom).lost_focus();
                 ui.end_row();
@@ -364,9 +370,23 @@ impl Application {
                     });
                 });
                 ui.end_row();
-                ui.label("Décalage");
-                change |= ui.add(egui::DragValue::new(&mut g.decalage).dimensions().speed(5.0))
-                    .on_hover_text(if g.hote.is_some() { "Au-dessus de l'hôte" } else { "Au-dessus du niveau" }).changed();
+                if g.hote.is_some() {
+                    ui.label("Décalage");
+                    change |= ui.add(egui::DragValue::new(&mut g.decalage).dimensions().speed(5.0)).on_hover_text("Au-dessus de l'hôte").changed();
+                } else {
+                    // sans hôte : niveau et décalage sur une ligne, comme la base d'un mur
+                    ui.label("Niveau");
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("garde_corps_niveau").width(largeur_niveau(ui)).truncate()
+                            .selected_text(projet.niveau(&g.niveau).map_or(g.niveau.clone(), |n| n.nom.clone()))
+                            .show_ui(ui, |ui| {
+                                for n in &projet.niveaux {
+                                    change |= ui.selectable_value(&mut g.niveau, n.id.clone(), &n.nom).changed();
+                                }
+                            });
+                        change |= ui.add(egui::DragValue::new(&mut g.decalage).dimensions().speed(5.0)).on_hover_text("Au-dessus du niveau").changed();
+                    });
+                }
                 ui.end_row();
                 change |= crate::zones::proprietes_garde_corps::champs_hote(ui, projet, &mut g);
             });
@@ -396,12 +416,21 @@ impl Application {
             }
             let mut change = false;
             egui::Grid::new("dalle_natif_proprietes").num_columns(2).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
+                // niveau et décalage sur une ligne, comme la base d'un mur
                 ui.label("Niveau");
                 let nom = projet.niveau(&d.niveau).map_or(d.niveau.clone(), |n| n.nom.clone());
-                egui::ComboBox::from_id_salt("dalle_niveau").width(150.0).selected_text(nom).show_ui(ui, |ui| {
-                    for n in &projet.niveaux {
-                        change |= ui.selectable_value(&mut d.niveau, n.id.clone(), &n.nom).changed();
-                    }
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("dalle_niveau").width(largeur_niveau(ui)).truncate().selected_text(nom).show_ui(ui, |ui| {
+                        for n in &projet.niveaux {
+                            change |= ui.selectable_value(&mut d.niveau, n.id.clone(), &n.nom).changed();
+                        }
+                    });
+                    let info = match d.sorte {
+                        modele::SorteDalle::Plafond => "Hauteur de la sous-face au-dessus du niveau",
+                        modele::SorteDalle::Toiture => "Décalage à l’égout par rapport au niveau",
+                        _ => "Décalage du dessus par rapport au niveau",
+                    };
+                    change |= ui.add(egui::DragValue::new(&mut d.decalage).speed(10.0).dimensions()).on_hover_text(info).changed();
                 });
                 ui.end_row();
                 // le terre-plein est un élément à part : pas de changement de sorte
@@ -416,13 +445,6 @@ impl Application {
                     .on_hover_text("Change la référence d’altitude : dessus, sous-face du plafond ou égout de la toiture");
                     ui.end_row();
                 }
-                ui.label(match d.sorte {
-                    modele::SorteDalle::Plafond => "Hauteur sous plafond",
-                    modele::SorteDalle::Toiture => "Décalage à l’égout",
-                    _ => "Décalage (dessus)",
-                });
-                change |= ui.add(egui::DragValue::new(&mut d.decalage).speed(10.0).dimensions()).changed();
-                ui.end_row();
                 if d.sorte.talus() {
                     // altitude NGF du dessus : niveau + décalage + cote NGF de l'origine
                     let alt = projet.niveau(&d.niveau).map_or(0.0, |n| n.altitude);

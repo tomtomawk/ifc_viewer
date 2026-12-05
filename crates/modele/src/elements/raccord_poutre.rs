@@ -17,7 +17,7 @@ pub(super) fn about(
     let longueur = a.distance(b);
     let u = (b - a) / longueur;
     let noeud = if fin { b } else { a };
-    let bas = barre.debut[2] + barre.pose.arase.bas(hauteur);
+    let bas = if fin { barre.fin[2] } else { barre.debut[2] } + barre.pose.arase.bas(hauteur);
     let decalage = barre.pose.justification.decalage(largeur);
     let variante = |id: &str| projet.contextes.get(id).and_then(|c| c.variante.as_ref());
     let mut raccord = None;
@@ -43,7 +43,9 @@ pub(super) fn about(
             continue;
         }
         let Some((l, h)) = projet.type_barre(voisine).map(|t| (t.largeur, t.hauteur)) else { continue };
-        let bas_voisin = voisine.debut[2] + voisine.pose.arase.bas(h);
+        // cote de la voisine au droit du nœud (poutre inclinée : interpolée)
+        let z_voisin = voisine.debut[2] + (voisine.fin[2] - voisine.debut[2]) * (s / portee).clamp(0.0, 1.0);
+        let bas_voisin = z_voisin + voisine.pose.arase.bas(h);
         if bas.max(bas_voisin) >= (bas + hauteur).min(bas_voisin + h) {
             continue;
         }

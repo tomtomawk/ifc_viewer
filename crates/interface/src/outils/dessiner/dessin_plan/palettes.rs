@@ -26,12 +26,34 @@ impl Application {
         }
     }
 
-    /// Emplacement « paramètres » du terrain : cote NGF donnée aux prochains points.
+    /// Emplacement « paramètres » du terrain : cote NGF donnée aux prochains points, sur
+    /// une ligne comme la base d'un mur : référence (NGF ou un niveau) puis valeur (cote
+    /// NGF ou décalage au-dessus du niveau). Le terrain garde des cotes NGF.
     pub(crate) fn parametres_terrain(&mut self, ui: &mut egui::Ui) {
         crate::zones::palette_creation::titre_parametres(ui, "Terrain");
+        let Some((p, _)) = &self.natif else { return };
+        let d = &mut self.dessin2d;
+        if d.terrain_niveau.as_ref().is_some_and(|id| p.niveau(id).is_none()) {
+            d.terrain_niveau = None;
+        }
+        // cote NGF du niveau de référence (0 : la cote NGF elle-même)
+        let reference = d.terrain_niveau.as_ref().and_then(|id| p.niveau(id)).map_or(0.0, |n| p.ngf() + n.altitude);
         egui::Grid::new("parametres_terrain").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
-            ui.label("Cote NGF des points");
-            ui.add(egui::DragValue::new(&mut self.dessin2d.terrain_altitude).speed(10.0).dimensions());
+            ui.label("Cote des points");
+            ui.horizontal(|ui| {
+                let texte = d.terrain_niveau.as_ref().and_then(|id| p.niveau(id)).map_or("Cote NGF", |n| n.nom.as_str());
+                egui::ComboBox::from_id_salt("terrain_reference").width(crate::zones::proprietes::largeur_niveau(ui)).truncate().selected_text(texte).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut d.terrain_niveau, None, "Cote NGF");
+                    for n in &p.niveaux {
+                        ui.selectable_value(&mut d.terrain_niveau, Some(n.id.clone()), &n.nom);
+                    }
+                });
+                let mut valeur = d.terrain_altitude - reference;
+                let info = if d.terrain_niveau.is_some() { "Décalage au-dessus du niveau (le terrain garde des cotes NGF)" } else { "Cote NGF des prochains points" };
+                if ui.add(egui::DragValue::new(&mut valeur).speed(10.0).dimensions()).on_hover_text(info).changed() {
+                    d.terrain_altitude = reference + valeur;
+                }
+            });
             ui.end_row();
         });
     }

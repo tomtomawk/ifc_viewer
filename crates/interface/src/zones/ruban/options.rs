@@ -159,7 +159,8 @@ Type des prochains éléments horizontaux."), Some(&vignette));
         }
     }
 
-    /// Emplacement « paramètres » de l'élément horizontal : niveau, pente, décalage.
+    /// Emplacement « paramètres » de l'élément horizontal : niveau et décalage sur une
+    /// ligne, pente.
     pub fn parametres_surface(&mut self, ui: &mut egui::Ui, projet: Option<&modele::Projet>) {
         let Some(surface) = self.selection.filter(|o| o.commande() == Outil::Surfaces) else {
             return;
@@ -174,11 +175,19 @@ Type des prochains éléments horizontaux."), Some(&vignette));
                         self.niveau_dalle = None;
                     }
                     egui::Grid::new("dalle_trace").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+                        // niveau et décalage (champ 1 de la surface) sur une ligne, comme un mur
                         ui.label("Niveau");
                         let nom = self.niveau_dalle.as_ref().and_then(|id| projet.niveau(id)).or(projet.niveaux.first()).map_or("Niveau 0", |n| n.nom.as_str());
-                        egui::ComboBox::from_id_salt("niveau_dalle").width(130.0).selected_text(nom).show_ui(ui, |ui| {
-                            for n in &projet.niveaux {
-                                ui.selectable_value(&mut self.niveau_dalle, Some(n.id.clone()), &n.nom);
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("niveau_dalle").width(crate::zones::proprietes::largeur_niveau(ui)).truncate().selected_text(nom).show_ui(ui, |ui| {
+                                for n in &projet.niveaux {
+                                    ui.selectable_value(&mut self.niveau_dalle, Some(n.id.clone()), &n.nom);
+                                }
+                            });
+                            if let Some(Champ::Nombre(info, defaut, _)) = champs(surface).into_iter().nth(INDICE_DECALAGE_SURFACE)
+                                && let Valeur::Nombre(v) = self.valeurs.entry((surface, INDICE_DECALAGE_SURFACE)).or_insert(Valeur::Nombre(defaut))
+                            {
+                                ui.add_sized([72.0, 20.0], egui::DragValue::new(v).speed(10.0).dimensions()).on_hover_text(info);
                             }
                         });
                         ui.end_row();
@@ -205,7 +214,9 @@ Type des prochains éléments horizontaux."), Some(&vignette));
                     .or_else(|| self.type_surface.get(&surface).map(|t| t.epaisseur()))
                     .or_else(|| types_surface(projet, surface).first().map(|t| t.epaisseur()));
                 for (indice, champ) in champs(surface).into_iter().enumerate() {
-                    if surface == Outil::Toiture && nom_champ(&champ) == "Pente" && self.toiture_plate {
+                    if (surface == Outil::Toiture && nom_champ(&champ) == "Pente" && self.toiture_plate)
+                        || (indice == INDICE_DECALAGE_SURFACE && projet.is_some())
+                    {
                         continue;
                     }
                     if let Champ::Nombre(nom, defaut, suffixe) = champ {
@@ -341,3 +352,7 @@ Type des prochains éléments horizontaux."), Some(&vignette));
         if changement_ouverture { self.ouverture_type_identique = None; }
     }
 }
+
+/// Rang du décalage (dessus, égout, sous-face) dans les champs d'un élément horizontal
+/// (`champs`) : montré sur la ligne du niveau.
+const INDICE_DECALAGE_SURFACE: usize = 1;

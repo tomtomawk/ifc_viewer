@@ -79,9 +79,12 @@ fn structures_creation_copie_rotation_suppression_et_validation() {
         (geometrie::volume(&solides::barre(&p, &p.barres[1]).unwrap()) - 240_000_000.0).abs()
             < 0.1
     );
-    let mut invalide = poutre;
-    invalide.fin[2] += 1.0;
-    assert!(p.executer(Commande::Barre { barre: invalide }).is_err());
+    // décalages de départ et d'arrivée différents : poutre inclinée, même volume en plan
+    let mut inclinee = poutre;
+    inclinee.fin[2] += 600.0;
+    let (p, _) = p.executer(Commande::Barre { barre: inclinee }).unwrap();
+    let solide = solides::barre(&p, &p.barres[2]).unwrap();
+    assert!((geometrie::volume(&solide) - 240_000_000.0).abs() < 0.1);
     let relu = Projet::lire_json(&p.json().unwrap()).unwrap();
     maillage::depuis_natif(&relu, std::path::Path::new("test.bem")).unwrap();
     let ifc = export_ifc::exporter(&relu).unwrap();

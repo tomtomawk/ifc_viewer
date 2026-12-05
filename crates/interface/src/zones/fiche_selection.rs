@@ -252,8 +252,18 @@ fn parametres_composant(a: &mut Application, ui: &mut egui::Ui, id: &str) {
                 }
             });
             ui.end_row();
-            ui.label("Décalage");
-            change |= ui.add(egui::DragValue::new(&mut x.decalage).speed(10.0).dimensions()).changed();
+            // niveau et décalage sur une ligne, comme la base d'un mur
+            ui.label("Niveau");
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("composant_niveau").width(crate::zones::proprietes::largeur_niveau(ui)).truncate()
+                    .selected_text(p.niveau(&x.niveau).map_or(x.niveau.clone(), |n| n.nom.clone()))
+                    .show_ui(ui, |ui| {
+                        for n in &p.niveaux {
+                            change |= ui.selectable_value(&mut x.niveau, n.id.clone(), &n.nom).changed();
+                        }
+                    });
+                change |= ui.add(egui::DragValue::new(&mut x.decalage).speed(10.0).dimensions()).on_hover_text("Décalage par rapport au niveau").changed();
+            });
             ui.end_row();
             ui.label("Rotation");
             change |= ui.add(egui::DragValue::new(&mut x.rotation).speed(1.0).suffix(" °")).changed();

@@ -90,11 +90,10 @@ pub(crate) fn barre_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Pro
                         ui.selectable_value(&mut b.niveau, n.id.clone(), &n.nom);
                     }
                 });
-            let info = if poteau { "Décalage de la base par rapport au niveau" } else { "Cote de l'arase au-dessus du niveau" };
-            // un poteau garde sa hauteur quand sa base bouge
-            let base = b.debut[2];
-            ui.add(egui::DragValue::new(&mut b.debut[2]).speed(10.0).dimensions()).on_hover_text(info);
             if poteau {
+                // un poteau garde sa hauteur quand sa base bouge
+                let base = b.debut[2];
+                ui.add(egui::DragValue::new(&mut b.debut[2]).speed(10.0).dimensions()).on_hover_text("Décalage de la base par rapport au niveau");
                 b.fin[2] += b.debut[2] - base;
             }
         });
@@ -103,17 +102,18 @@ pub(crate) fn barre_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Pro
             ui.label("Contrainte haute");
             sommet_poteau_ui(ui, b, p);
             ui.end_row();
-        }
-        let points: &[(&str, usize, bool)] = if poteau {
-            &[("X", 0, false), ("Y", 1, false)]
+            for (nom, i) in [("X", 0), ("Y", 1)] {
+                ui.label(nom);
+                ui.add(egui::DragValue::new(&mut b.debut[i]).speed(10.0).dimensions());
+                ui.end_row();
+            }
         } else {
-            &[("X départ", 0, false), ("Y départ", 1, false), ("X arrivée", 0, true), ("Y arrivée", 1, true)]
-        };
-        for &(nom, i, fin) in points {
-            ui.label(nom);
-            let v = if fin { &mut b.fin[i] } else { &mut b.debut[i] };
-            ui.add(egui::DragValue::new(v).speed(10.0).dimensions());
-            ui.end_row();
+            // poutre : cote de l'arase à chaque extrémité (différentes : poutre inclinée)
+            for (nom, z) in [("Décalage départ", &mut b.debut[2]), ("Décalage arrivée", &mut b.fin[2])] {
+                ui.label(nom);
+                ui.add(egui::DragValue::new(z).speed(10.0).dimensions()).on_hover_text("Cote de l'arase au-dessus du niveau de référence");
+                ui.end_row();
+            }
         }
         if poteau {
             ui.label("Rotation");
@@ -127,8 +127,6 @@ pub(crate) fn barre_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Pro
     if poteau {
         b.fin[0] = b.debut[0];
         b.fin[1] = b.debut[1];
-    } else {
-        b.fin[2] = b.debut[2];
     }
 }
 
