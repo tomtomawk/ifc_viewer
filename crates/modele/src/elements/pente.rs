@@ -165,6 +165,14 @@ pub fn volume(contours: &[Vec<[f64; 2]>], plans: &[Plan], e0: f64, e1: f64) -> f
 
 /// Triangles (m) du volume compris entre les surfaces décalées de `e0` < `e1`, la
 /// référence étant à l'altitude `z0` (mm) ; normales vers l'extérieur.
+/// Membrane d'un élément sans épaisseur (terre-plein) : faces du dessus seules, à
+/// l'écart `e` (mm) de la surface de référence ; triangles en mètres, comme `couche`.
+pub fn surface_membrane(contours: &[Vec<[f64; 2]>], plans: &[Plan], z0: f64, e: f64) -> Vec<[DVec3; 3]> {
+    let mut tris = couche(contours, plans, z0, e, e);
+    tris.retain(|f| (f[1] - f[0]).cross(f[2] - f[0]).z > 1e-12);
+    tris
+}
+
 pub fn couche(contours: &[Vec<[f64; 2]>], plans: &[Plan], z0: f64, e0: f64, e1: f64) -> Vec<[DVec3; 3]> {
     let p3 = |p: DVec2, z: f64| DVec3::new(p.x, p.y, z0 + z) * 0.001;
     let mut tris = Vec::new();
@@ -267,7 +275,7 @@ mod tests {
         Dalle {
             variante: None, phase: None, sous_projet: None,
             id: "t".into(), nom: "T".into(), type_dalle: "x".into(), niveau: "n".into(),
-            sorte: SorteDalle::Toiture, decalage: 0.0, croquis: Vec::new(), talus_dessus: false, remblais: Vec::new(), type_remblai: None,
+            sorte: SorteDalle::Toiture, decalage: 0.0, croquis: Vec::new(), talus_dessus: false, remblais: Vec::new(), type_remblai: None, terrain: None,
             contours: vec![vec![[0.0, 0.0], [10_000.0, 0.0], [10_000.0, 6_000.0], [0.0, 6_000.0]]],
             pentes: vec![pentes], origine: None,
         }

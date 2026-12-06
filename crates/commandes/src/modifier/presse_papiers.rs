@@ -100,6 +100,8 @@ pub fn copier_selection(source: &Projet, ids: &[String]) -> Result<Projet, Strin
         d.phase = None;
         d.sous_projet = None;
         d.variante = None;
+        // terrain de référence : celui du projet source, pas forcément dans la destination
+        d.terrain = None;
         if d.sorte.talus() {
             let remblai = source.type_remblai(d);
             if types_terrains.iter().any(|t| t.id == remblai.id) {

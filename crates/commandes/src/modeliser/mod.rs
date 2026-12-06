@@ -235,16 +235,18 @@ impl ExecutionModeliser for Projet {
                     .collect();
                 let premier = anciens.first().ok_or("Assemblage vide.")?;
                 let (axe, _, _) = modele::volumes::solides::hote(self, &a.id)?;
-                if t.couches.is_empty() { return Err("Le type de mur doit contenir au moins une couche.".into()); }
+                t.verifier_couches(false)?;
+                // membranes : sans épaisseur, pas de mur d'assemblage
+                let epaisses = t.couches_epaisses();
                 // Une ouverture hébergée par une couche retirée est rattachée à la
                 // dernière couche conservée, sans l'étendre à tout l'assemblage.
-                let supprimees: std::collections::HashSet<&str> = anciens.iter().skip(t.couches.len()).map(|m| m.id.as_str()).collect();
-                let nouvel_hote = &anciens[t.couches.len().min(anciens.len()) - 1].id;
+                let supprimees: std::collections::HashSet<&str> = anciens.iter().skip(epaisses.len()).map(|m| m.id.as_str()).collect();
+                let nouvel_hote = &anciens[epaisses.len().min(anciens.len()) - 1].id;
                 for ouverture in &mut self.ouvertures {
                     if supprimees.contains(ouverture.mur.as_str()) { ouverture.mur = nouvel_hote.clone(); }
                 }
                 let mut nouveaux = Vec::new();
-                for (k, (c, d)) in t.couches.iter().zip(t.decalages_couches()).enumerate() {
+                for (k, (c, d)) in epaisses.into_iter().enumerate() {
                     let mut m = anciens.get(k).unwrap_or(premier).clone();
                     m.id = anciens
                         .get(k)

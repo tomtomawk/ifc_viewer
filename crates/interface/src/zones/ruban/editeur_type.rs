@@ -198,11 +198,16 @@ impl RubanEdition {
                             poignee.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Glisser pour déplacer la couche");
                         });
                         if !terrain {
+                            let avant = c.fonction;
                             egui::ComboBox::from_id_salt(("fonction", k)).width(84.0).selected_text(c.fonction.libelle()).show_ui(ui, |ui| {
                                 for f in FonctionCouche::TOUTES {
                                     ui.selectable_value(&mut c.fonction, f, f.libelle());
                                 }
-                            });
+                            }).response.on_hover_text("Membrane : couche de 0 mm qui porte un matériau (film, revêtement, surface d'un terre-plein)");
+                            // membrane : 0 mm ; retour à une couche épaisse : 50 mm
+                            if c.fonction != avant {
+                                if c.fonction == FonctionCouche::Membrane { c.epaisseur = 0.0; } else if c.epaisseur <= 0.0 { c.epaisseur = 50.0; }
+                            }
                         }
                         // matériau : nom libre, ou choisi dans ceux du projet
                         let mut nom = c.materiau.clone().unwrap_or_default();
@@ -248,8 +253,9 @@ impl RubanEdition {
                         }
                         // couche variable d'un terrain : épaisseur donnée par la profondeur
                         let variable = ed.terrain.as_ref().is_some_and(|t| t.variables.get(k).copied().unwrap_or(false));
-                        ui.add_enabled(!variable, egui::DragValue::new(&mut c.epaisseur).speed(1.0).range(1.0..=100_000.0).max_decimals(1).dimensions())
-                            .on_disabled_hover_text("Couche variable : elle comble jusqu'au fond plat");
+                        let membrane = c.fonction == FonctionCouche::Membrane;
+                        ui.add_enabled(!variable && !membrane, egui::DragValue::new(&mut c.epaisseur).speed(1.0).range(if membrane { 0.0..=0.0 } else { 1.0..=100_000.0 }).max_decimals(1).dimensions())
+                            .on_disabled_hover_text(if membrane { "Membrane : sans épaisseur" } else { "Couche variable : elle comble jusqu'au fond plat" });
                         if terrain {
                             if ui.radio(variable, "").on_hover_text("Couche variable : comble jusqu'au fond plat (une seule par type)").clicked() {
                                 variable_clic = Some(k);
@@ -391,8 +397,10 @@ impl RubanEdition {
             ed.erreur = Some("Donnez un nom au type.".into());
             return false;
         }
-        if ed.couches.is_empty() || ed.couches.iter().any(|c| !(c.epaisseur > 0.0 && c.epaisseur.is_finite())) {
-            ed.erreur = Some("Chaque couche doit avoir une épaisseur positive.".into());
+        // membranes à 0 mm, autres couches positives ; terre-plein : épaisseur totale nulle permise
+        let essai = modele::TypeCompose { id: String::new(), nom: nom.clone(), couches: ed.couches.clone(), couches_detaillees: true, categorie: None, origine: None, sorte: ed.surface };
+        if let Err(e) = essai.verifier_couches(ed.surface == Some(modele::SorteDalle::TerrePlein)) {
+            ed.erreur = Some(e);
             return false;
         }
         if let Some(t) = ed.terrain.take() {

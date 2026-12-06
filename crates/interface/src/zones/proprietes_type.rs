@@ -121,12 +121,18 @@ fn couches(ui: &mut egui::Ui, p: &Projet, t: &mut modele::TypeCompose) {
                     ui.selectable_value(&mut c.materiau, Some(m.nom.clone()), &m.nom);
                 }
             });
-            ui.add(egui::DragValue::new(&mut c.epaisseur).range(0.1..=f64::MAX).speed(1.0).dimensions());
+            // membrane : 0 mm, sans champ d'épaisseur modifiable
+            let membrane = c.fonction == modele::FonctionCouche::Membrane;
+            ui.add_enabled(!membrane, egui::DragValue::new(&mut c.epaisseur).range(if membrane { 0.0..=0.0 } else { 0.1..=f64::MAX }).speed(1.0).dimensions());
+            let avant = c.fonction;
             egui::ComboBox::from_id_salt(("type_couche_fonction", k)).width(80.0).selected_text(c.fonction.libelle()).show_ui(ui, |ui| {
                 for f in modele::FonctionCouche::TOUTES {
                     ui.selectable_value(&mut c.fonction, f, f.libelle());
                 }
             });
+            if c.fonction != avant {
+                if c.fonction == modele::FonctionCouche::Membrane { c.epaisseur = 0.0; } else if c.epaisseur <= 0.0 { c.epaisseur = 50.0; }
+            }
             ui.end_row();
         }
     });

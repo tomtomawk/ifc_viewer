@@ -59,10 +59,13 @@ pub struct Remblai {
     pub deblai: f64,
     /// Part de `volume` qui rebouche les fouilles talutées des arêtes remblayées (mm³).
     pub rebouchage: f64,
+    /// La plate-forme ou ses talus sortent du terrain naturel : remblai et déblai y
+    /// manquent (volumes sous-estimés).
+    pub hors_terrain: bool,
 }
 
-/// Terrain naturel : triangles de tous les terrains (repère du projet), répartis dans
-/// une grille de recherche.
+/// Terrain naturel : triangles des terrains (tous, ou le terrain de référence ; repère
+/// du projet), répartis dans une grille de recherche. Terrains superposés : le plus haut.
 struct Sol {
     tris: Vec<[DVec3; 3]>,
     min: DVec2,
@@ -74,9 +77,9 @@ struct Sol {
 }
 
 impl Sol {
-    fn nouveau(projet: &Projet) -> Option<Sol> {
+    fn nouveau(projet: &Projet, terrain: Option<&str>) -> Option<Sol> {
         let decalage = DVec3::new(0.0, 0.0, -projet.ngf());
-        let tris: Vec<[DVec3; 3]> = projet.terrains.iter().filter_map(|t| t.triangles().ok()).flatten().map(|t| t.map(|p| p + decalage)).collect();
+        let tris: Vec<[DVec3; 3]> = projet.terrains.iter().filter(|t| terrain.is_none_or(|id| t.id == id)).filter_map(|t| t.triangles().ok()).flatten().map(|t| t.map(|p| p + decalage)).collect();
         if tris.is_empty() {
             return None;
         }
@@ -107,9 +110,11 @@ impl Sol {
         (c(q.x), c(q.y))
     }
 
-    /// Altitude du terrain au point `p` du plan (None hors des terrains).
+    /// Altitude du terrain au point `p` du plan (None hors des terrains ; le plus haut
+    /// des terrains superposés).
     fn z(&self, p: DVec2) -> Option<f64> {
         let (i, j) = self.case(p);
+        let mut z: Option<f64> = None;
         for &k in &self.cases[j * self.n + i] {
             let [a, b, c] = self.tris[k];
             let (a2, b2, c2) = (a.truncate(), b.truncate(), c.truncate());
@@ -122,10 +127,11 @@ impl Sol {
             let v = (b2 - a2).perp_dot(p - a2) / det;
             let eps = 1e-7;
             if u >= -eps && v >= -eps && u + v <= 1.0 + eps {
-                return Some(a.z + (b.z - a.z) * u + (c.z - a.z) * v);
+                let h = a.z + (b.z - a.z) * u + (c.z - a.z) * v;
+                z = Some(z.map_or(h, |z| z.max(h)));
             }
         }
-        None
+        z
     }
 }
 
@@ -551,17 +557,17 @@ fn empreinte(valeurs: impl serde::Serialize, nombres: &[f64]) -> Option<u64> {
 /// Remblai et déblai d'un terre-plein (None : pas un terre-plein, ou aucun terrain).
 /// Résultat mis en cache selon le terre-plein, son type, son niveau et les terrains.
 pub fn remblai(projet: &Projet, d: &Dalle) -> Option<Arc<Remblai>> {
-    if d.sorte != SorteDalle::TerrePlein || projet.terrains.is_empty() {
+    if d.sorte != SorteDalle::TerrePlein || !projet.terrains.iter().any(|t| d.terrain.as_ref().is_none_or(|id| &t.id == id)) {
         return None;
     }
     let e = projet.type_dalle(&d.type_dalle).map_or(0.0, |t| t.epaisseur());
     let zr = projet.niveau(&d.niveau)?.altitude + d.decalage - e;
-    let cle = empreinte((&d.contours, &d.pentes, &d.remblais, d.talus_dessus, &projet.terrains), &[zr, e, projet.ngf()])?;
+    let cle = empreinte((&d.contours, &d.pentes, &d.remblais, d.talus_dessus, &d.terrain, &projet.terrains), &[zr, e, projet.ngf()])?;
     en_cache(&CACHE, cle, || calculer(projet, d))
 }
 
 fn calculer(projet: &Projet, d: &Dalle) -> Option<Remblai> {
-    let sol = Sol::nouveau(projet)?;
+    let sol = Sol::nouveau(projet, d.terrain.as_deref())?;
     let pf = Plateforme::nouvelle(projet, d, &sol)?;
     let zr = pf.zr;
     let mut r = Remblai::default();
@@ -592,7 +598,12 @@ fn calculer(projet: &Projet, d: &Dalle) -> Option<Remblai> {
                 let sommets: Option<Vec<(Sommet, f64)>> = morceau
                     .iter()
                     .map(|&p| {
-                        let s = sol.z(p)?;
+                        // sans terrain : manque sous la plate-forme, ou là où un talus
+                        // peut encore rencontrer le terrain
+                        let Some(s) = sol.z(p) else {
+                            r.hors_terrain |= *dedans || pf.ecart(p) < (pf.zt - sol.zmin).max(sol.zmax - pf.zt);
+                            return None;
+                        };
                         let (dessus, fond) = if *dedans { (zr, zr) } else { (pf.remblai_ext(p).max(s - 1e7), pf.deblai_ext(p).min(s + 1e7)) };
                         Some((Sommet { p, dessus, sol: s }, fond))
                     })
@@ -672,14 +683,15 @@ pub fn couches_terrain(projet: &Projet, t: &crate::elements::site::Terrain) -> R
 
 fn couches_avec_type(projet: &Projet, t: &crate::elements::site::Terrain, ty: &crate::elements::site::TypeTerrain) -> Result<crate::elements::terrain_couches::CouchesTerrain, String> {
     use crate::elements::terrain_couches::{construire, couches_terrain_naturel};
-    let pleins: Vec<&Dalle> = projet.dalles.iter().filter(|d| d.sorte == SorteDalle::TerrePlein).collect();
+    // terre-pleins qui creusent ce terrain : sans terrain de référence, ou celui-ci
+    let pleins: Vec<&Dalle> = projet.dalles.iter().filter(|d| d.sorte == SorteDalle::TerrePlein && d.terrain.as_ref().is_none_or(|id| *id == t.id)).collect();
     if pleins.is_empty() {
         return couches_terrain_naturel(t, ty, projet.ngf());
     }
     let mut nombres = vec![projet.ngf()];
     nombres.extend(pleins.iter().filter_map(|d| projet.niveau(&d.niveau).map(|n| n.altitude + d.decalage - projet.type_dalle(&d.type_dalle).map_or(0.0, |x| x.epaisseur()))));
     nombres.extend(pleins.iter().map(|d| projet.type_dalle(&d.type_dalle).map_or(0.0, |x| x.epaisseur())));
-    let formes: Vec<_> = pleins.iter().map(|d| (&d.contours, &d.pentes, d.talus_dessus)).collect();
+    let formes: Vec<_> = pleins.iter().map(|d| (&d.contours, &d.pentes, d.talus_dessus, &d.terrain)).collect();
     let cle = empreinte((t, &projet.terrains, formes), &nombres).ok_or("Empreinte du terrain impossible.")?;
     let mut erreur = None;
     let r = en_cache(&CACHE_TERRAINS, cle, || creuser_terrain(projet, t, &pleins).map_err(|e| erreur = Some(e)).ok());
@@ -693,8 +705,9 @@ fn couches_avec_type(projet: &Projet, t: &crate::elements::site::Terrain, ty: &c
 /// Surface d'un terrain creusée par les terre-pleins (triangles tournés vers le haut)
 /// et parois du déblai le long des arêtes sans talus.
 fn creuser_terrain(projet: &Projet, t: &crate::elements::site::Terrain, pleins: &[&Dalle]) -> Result<TerrainCreuse, String> {
-    let sol = Sol::nouveau(projet).ok_or("Terrain non valide.")?;
-    let pfs: Vec<Plateforme> = pleins.iter().filter_map(|d| Plateforme::nouvelle(projet, d, &sol)).collect();
+    // chaque plate-forme calée sur son terrain naturel ; parois dans ce terrain
+    let pfs: Vec<Plateforme> = pleins.iter().filter_map(|d| Plateforme::nouvelle(projet, d, &Sol::nouveau(projet, d.terrain.as_deref())?)).collect();
+    let sol = Sol::nouveau(projet, Some(&t.id)).ok_or("Terrain non valide.")?;
     let decalage = DVec3::new(0.0, 0.0, -projet.ngf());
     let dessus: Vec<[DVec3; 3]> = t.triangles()?.into_iter().map(|t| t.map(|p| p + decalage)).collect();
     let mut morceaux: Vec<Vec<Point>> = dessus.iter().map(|t| t.iter().map(|v| Point { p: v.truncate(), z: v.z, z0: v.z }).collect()).collect();
@@ -736,7 +749,7 @@ mod tests {
         p.types_dalles.push(crate::TypeCompose { sorte: Some(crate::SorteDalle::TerrePlein), id: "tp".into(), nom: "Grave".into(), couches: vec![crate::Couche { epaisseur: 200.0, ..Default::default() }], categorie: Default::default(), couches_detaillees: true, origine: None });
         // terrain plat à -1 m, 60 × 60 m
         p.terrains.push(Terrain { id: "t".into(), nom: "TN".into(), contour: vec![[-30_000., -30_000., -1000.], [30_000., -30_000., -1000.], [30_000., 30_000., -1000.], [-30_000., 30_000., -1000.]], points: vec![], type_terrain: None });
-        let mut d = Dalle { variante: None, phase: None, sous_projet: None, id: "d".into(), nom: "Terre-plein".into(), type_dalle: "tp".into(), niveau: "n0".into(), sorte: SorteDalle::TerrePlein, decalage: 200.0, contours: vec![vec![[0., 0.], [10_000., 0.], [10_000., 10_000.], [0., 10_000.]]], pentes: vec![], croquis: Vec::new(), talus_dessus: false, remblais: Vec::new(), type_remblai: None, origine: None };
+        let mut d = Dalle { variante: None, phase: None, sous_projet: None, id: "d".into(), nom: "Terre-plein".into(), type_dalle: "tp".into(), niveau: "n0".into(), sorte: SorteDalle::TerrePlein, decalage: 200.0, contours: vec![vec![[0., 0.], [10_000., 0.], [10_000., 10_000.], [0., 10_000.]]], pentes: vec![], croquis: Vec::new(), talus_dessus: false, remblais: Vec::new(), type_remblai: None, terrain: None, origine: None };
         if let Some(t) = talus {
             for k in 0..4 { d.definir_pente(0, k, Some(t)); }
         }

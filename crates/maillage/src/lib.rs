@@ -184,7 +184,11 @@ pub fn depuis_natif_verifie(projet: &Projet, path: &Path) -> Result<Scene, Strin
             e = bas;
             // lame d'air : son épaisseur décale les couches suivantes, sans géométrie
             if c.fonction == modele::FonctionCouche::LameAir { continue; }
-            let tris = modele::elements::pente::couche(&d.contours, &plans, z0, bas, haut);
+            // membrane : rien, sauf pour un type sans épaisseur (terre-plein) dont elle
+            // est la surface (faces du dessus seules, sans bande de coupe)
+            let membrane = c.fonction == modele::FonctionCouche::Membrane;
+            if membrane && t.epaisseur() > 0.0 { continue; }
+            let tris = if membrane { modele::elements::pente::surface_membrane(&d.contours, &plans, z0, haut) } else { modele::elements::pente::couche(&d.contours, &plans, z0, bas, haut) };
             if tris.is_empty() { continue; }
             let m = projet.materiau_resolu(c.materiau.as_deref(), Cat::de_dalle(d.sorte));
             let couleur = m.as_ref().map_or([0.70, 0.70, 0.68, 1.0], |x| {
@@ -192,7 +196,7 @@ pub fn depuis_natif_verifie(projet: &Projet, path: &Path) -> Result<Scene, Strin
                 [r, g, b, 1.0]
             });
             let couleur = opacite(m.as_ref(), couleur);
-            if let Some(m) = &m {
+            if let Some(m) = m.as_ref().filter(|_| !membrane) {
                 // bandes de coupe entre le dessous et le dessus de la couche (m, repère du fichier)
                 let solives = c.ossature.as_ref().filter(|o| o.valide()).map(|o| {
                     let membrure = projet.materiau(o.materiau()).cloned().unwrap_or_else(|| projet.materiau_par_defaut(o.materiau()));

@@ -471,6 +471,15 @@ impl Application {
                         change = true;
                     }
                     ui.end_row();
+                    ui.label("Terrain").on_hover_text("Terrain naturel sur lequel le terre-plein se cale et qu'il creuse. Tous : chaque point prend le plus haut des terrains qui le portent.");
+                    let nom = |id: &Option<String>| id.as_ref().map_or("Tous les terrains".to_string(), |id| projet.terrains.iter().find(|t| &t.id == id).map_or(id.clone(), |t| t.nom.clone()));
+                    egui::ComboBox::from_id_salt("terre_plein_terrain").width(150.0).truncate().selected_text(nom(&d.terrain)).show_ui(ui, |ui| {
+                        change |= ui.selectable_value(&mut d.terrain, None, "Tous les terrains").changed();
+                        for t in &projet.terrains {
+                            change |= ui.selectable_value(&mut d.terrain, Some(t.id.clone()), &t.nom).changed();
+                        }
+                    });
+                    ui.end_row();
                     ui.label("Départ des talus");
                     change |= ui.checkbox(&mut d.talus_dessus, "Arête du dessus")
                         .on_hover_text("Coché : les talus partent de l'arête du dessus, le remblai (ou le terrain en déblai) couvre la tranche du terre-plein. Décoché : ils partent de la sous-face.")
@@ -500,8 +509,14 @@ impl Application {
                 }
                 if dalle.sorte.talus() {
                     ui.label("Remblai").on_hover_text("Volume entre le terrain naturel et la sous-face du terre-plein prolongée par ses talus, et fouilles rebouchées. Le remblai se sélectionne dans la vue pour changer son type.");
-                    match modele::elements::terre_plein::remblai(projet, dalle) {
+                    match modele::elements::terre_plein::remblai(projet, dalle).filter(|r| !r.tris.is_empty() || r.volume > 0.0 || r.deblai > 0.0) {
                         Some(r) => {
+                            if r.hors_terrain {
+                                ui.label(RichText::new("Hors du terrain").color(ui.visuals().warn_fg_color))
+                                    .on_hover_text("La plate-forme ou ses talus sortent du terrain naturel : remblai et déblai n'y sont pas comptés. Étendre le terrain ou choisir le terrain de référence.");
+                                ui.end_row();
+                                ui.label("");
+                            }
                             ui.label(format!("{:.2} m³", r.volume / 1e9));
                             ui.end_row();
                             if r.rebouchage > 0.0 {

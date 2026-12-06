@@ -10,7 +10,7 @@
 pub mod contextes;
 pub mod categories;
 pub use categories::{CategorieMateriau, StyleCategorie};
-mod types_surfaces;
+pub mod types_surfaces;
 pub mod creation;
 pub mod documentation;
 pub mod elements;
@@ -372,12 +372,15 @@ pub enum FonctionCouche {
     /// Lame d'air : la couche garde son épaisseur, mais reste vide (ni matériau ni
     /// remplissage en 3D, ni contour propre en coupe).
     LameAir,
+    /// Membrane : couche sans épaisseur (0 mm) qui porte un matériau (film, revêtement,
+    /// surface d'un terre-plein) ; ni volume ni bande de coupe.
+    Membrane,
     #[default]
     Autre,
 }
 
 impl FonctionCouche {
-    pub const TOUTES: [FonctionCouche; 5] = [Self::Structure, Self::Isolation, Self::Finition, Self::LameAir, Self::Autre];
+    pub const TOUTES: [FonctionCouche; 6] = [Self::Structure, Self::Isolation, Self::Finition, Self::LameAir, Self::Membrane, Self::Autre];
 
     fn est_autre(&self) -> bool {
         *self == Self::Autre
@@ -389,6 +392,7 @@ impl FonctionCouche {
             Self::Isolation => "Isolation",
             Self::Finition => "Finition",
             Self::LameAir => "Lame d'air",
+            Self::Membrane => "Membrane",
             Self::Autre => "Autre",
         }
     }
@@ -954,6 +958,9 @@ pub struct Dalle {
     /// Terre-plein : type de terrain de son remblai (None : type « remblai » par défaut).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_remblai: Option<String>,
+    /// Terre-plein : terrain de référence, seul calé et creusé (None : tous les terrains).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<String>,
     pub origine: Option<Origine>,
 }
 

@@ -196,15 +196,14 @@ impl Projet {
         let i = self.murs.iter().position(|m| m.id == id).ok_or("Mur introuvable.")?;
         let m = self.murs[i].clone();
         let t = self.type_mur(&m.type_mur).ok_or("Type de mur introuvable.")?.clone();
-        if t.couches.len() < 2 || m.assemblage.is_some() {
+        // membranes : sans épaisseur, pas de mur d'assemblage
+        if t.couches_epaisses().len() < 2 || m.assemblage.is_some() {
             return Ok(false);
         }
-        if t.couches.iter().any(|c| !(c.epaisseur > 0.0 && c.epaisseur.is_finite())) {
-            return Err(format!("{} : couche d'épaisseur non valide.", t.nom));
-        }
+        t.verifier_couches(false)?;
         let mut couches = Vec::new();
         let mut nouveaux = Vec::new();
-        for (k, (c, d)) in t.couches.iter().zip(t.decalages_couches()).enumerate() {
+        for (k, (c, d)) in t.couches_epaisses().into_iter().enumerate() {
             let type_mur = self.type_couche(c);
             let cid = noyau::uuid::uuid();
             couches.push(cid.clone());

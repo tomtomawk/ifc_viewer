@@ -19,8 +19,10 @@ pub(crate) fn geometrie(
 ) -> ProductGeom {
     let id = id_natif("mur", &m.id);
     // matériau d'un mur monocouche (couche d'assemblage) : couleur et motif de coupe
-    let materiau = match type_mur.couches.as_slice() {
-        [c] => projet.materiau_resolu(c.materiau.as_deref(), Cat::Murs),
+    // (membranes, sans épaisseur, ignorées)
+    let epaisses = type_mur.couches_epaisses();
+    let materiau = match epaisses.as_slice() {
+        [(c, _)] => projet.materiau_resolu(c.materiau.as_deref(), Cat::Murs),
         _ => None,
     };
     let couleur = materiau.as_ref().map_or([0.72, 0.72, 0.69, 1.0], |x| {
@@ -35,7 +37,7 @@ pub(crate) fn geometrie(
             projet,
             x,
             vec![neutre, neutre],
-            projet.trait_coupe(type_mur.couches.first(), Cat::Murs),
+            projet.trait_coupe(epaisses.first().map(|c| c.0), Cat::Murs),
         );
         match m.axe {
             modele::Axe::Arc { centre, .. } => {
@@ -99,7 +101,7 @@ pub(crate) fn geometrie(
             }
         }
         tables.couches_coupe.push((id, bandes));
-    } else if type_mur.couches.len() == 1 {
+    } else if epaisses.len() == 1 {
         // mur sans matériau : poché et hachures par défaut, mais en bande de coupe, pour
         // que les jonctions entre murs identiques se lisent sans trait
         tables.couches_coupe.push((
@@ -115,7 +117,7 @@ pub(crate) fn geometrie(
                 isolation: false,
                 centre_isolation: None,
                 axe_isolation: None,
-                trait_mm: projet.trait_coupe(type_mur.couches.first(), Cat::Murs),
+                trait_mm: projet.trait_coupe(epaisses.first().map(|c| c.0), Cat::Murs),
             }],
         ));
     }

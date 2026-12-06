@@ -100,13 +100,7 @@ impl Projet {
         }
         for l in &self.limites_propriete { l.verifier()?; }
         for t in self.types_murs.iter().chain(&self.types_dalles) {
-            if t.couches.is_empty()
-                || t.couches
-                    .iter()
-                    .any(|c| !c.epaisseur.is_finite() || c.epaisseur <= 0.0)
-            {
-                return Err(format!("{} : épaisseur non valide.", t.nom));
-            }
+            t.verifier_couches(t.sorte == Some(SorteDalle::TerrePlein))?;
         }
         // index par identifiant : recherches en temps constant (projets de milliers de murs)
         let murs_par_id: std::collections::HashMap<&str, &Mur> = self.murs.iter().map(|m| (m.id.as_str(), m)).collect();
@@ -198,6 +192,14 @@ impl Projet {
                 .any(|v| !v.is_finite() || *v <= 0.0 || *v >= 89.0)
             {
                 return Err("Pente hors de l'intervalle ]0, 89[ degrés.".into());
+            }
+            if d.sorte != SorteDalle::TerrePlein && self.type_dalle(&d.type_dalle).is_some_and(|t| t.epaisseur() <= 0.0) {
+                return Err(format!("{} : seul un terre-plein peut être sans épaisseur.", d.nom));
+            }
+            if let Some(t) = &d.terrain
+                && (d.sorte != SorteDalle::TerrePlein || !self.terrains.iter().any(|x| &x.id == t))
+            {
+                return Err(format!("{} : terrain de référence introuvable, ou élément autre qu'un terre-plein.", d.nom));
             }
         }
         for (types, nom) in [(&self.types_poteaux, "poteau"), (&self.types_poutres, "poutre")] {

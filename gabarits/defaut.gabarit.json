@@ -77,9 +77,9 @@
   {"sorte": "toiture", "nom": "Toiture terrasse inaccessible", "couches": [{"materiau": "Gravillons", "epaisseur": 50.0, "fonction": "finition"}, {"materiau": "Étanchéité bitumineuse", "epaisseur": 10.0}, {"materiau": "Isolant polyuréthane", "epaisseur": 120.0, "fonction": "isolation"}, {"materiau": "Béton armé", "epaisseur": 200.0, "fonction": "structure"}]},
   {"sorte": "toiture", "nom": "Toiture bac acier", "couches": [{"materiau": "Bac acier", "epaisseur": 40.0, "fonction": "structure"}, {"materiau": "Laine minérale", "epaisseur": 160.0, "fonction": "isolation"}]},
   {"sorte": "toiture", "nom": "Toiture végétalisée", "couches": [{"materiau": "Substrat végétal", "epaisseur": 80.0, "fonction": "finition"}, {"materiau": "Étanchéité bitumineuse", "epaisseur": 10.0}, {"materiau": "Isolant polyuréthane", "epaisseur": 140.0, "fonction": "isolation"}, {"materiau": "Béton armé", "epaisseur": 200.0, "fonction": "structure"}]},
-  {"sorte": "terre_plein", "nom": "Terre-plein grave compactée", "couches": [{"materiau": "Grave non traitée", "epaisseur": 300.0, "fonction": "structure"}]},
+  {"sorte": "terre_plein", "nom": "Terre-plein grave compactée", "couches": [{"materiau": "Grave non traitée", "epaisseur": 0.0, "fonction": "membrane"}]},
   {"sorte": "terre_plein", "nom": "Terre-plein enrobé sur grave", "couches": [{"materiau": "Enrobé", "epaisseur": 60.0, "fonction": "finition"}, {"materiau": "Grave non traitée", "epaisseur": 300.0, "fonction": "structure"}]},
-  {"sorte": "terre_plein", "nom": "Terre-plein terre végétale", "couches": [{"materiau": "Terre végétale", "epaisseur": 300.0, "fonction": "finition"}]}
+  {"sorte": "terre_plein", "nom": "Terre-plein terre végétale", "couches": [{"materiau": "Terre végétale", "epaisseur": 0.0, "fonction": "membrane"}]}
  ],
  "types_terrains": [
   {"id": "terrain-naturel", "nom": "Terrain naturel", "epaisseur": 1000.0, "materiau": "Terre naturelle"},

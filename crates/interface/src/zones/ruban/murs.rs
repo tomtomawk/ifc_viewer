@@ -214,9 +214,7 @@ impl RubanEdition {
 
     /// Crée (ou remplace) un type composé et le choisit pour les prochains murs (pilote).
     pub fn definir_type_mur(&mut self, projet: &mut modele::Projet, nom: &str, couches: Vec<modele::Couche>, categorie: Option<modele::CategorieMur>) -> Result<String, String> {
-        if couches.is_empty() || couches.iter().any(|c| !(c.epaisseur > 0.0 && c.epaisseur.is_finite())) {
-            return Err("Chaque couche doit avoir une épaisseur positive.".into());
-        }
+        modele::types_surfaces::verifier_couches(nom, &couches, false)?;
         let id = match projet.types_murs.iter_mut().find(|t| t.nom == nom) {
             Some(t) => {
                 t.couches = couches;

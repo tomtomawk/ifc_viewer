@@ -167,6 +167,10 @@ impl ExecutionModifier for Projet {
                 self.assemblages.retain(|x| !set.contains(&x.id));
                 self.ouvertures.retain(|x| !set.contains(&x.id));
                 self.dalles.retain(|x| !set.contains(&x.id));
+                // terrain de référence supprimé : retour à tous les terrains
+                for d in &mut self.dalles {
+                    if d.terrain.as_ref().is_some_and(|t| set.contains(t)) { d.terrain = None; }
+                }
                 self.barres.retain(|x| !set.contains(&x.id));
                 self.pieces.retain(|x| !set.contains(&x.id));
                 self.composants.retain(|x| !set.contains(&x.id));

@@ -467,9 +467,7 @@ impl Projet {
             return Err("La pente doit être comprise entre 0 et 89°.".into());
         }
         let t = &p.type_dalle;
-        if t.couches.is_empty() || t.couches.iter().any(|c| !(c.epaisseur > 0.0 && c.epaisseur.is_finite())) {
-            return Err("Le type de dalle doit avoir des couches d’épaisseur positive.".into());
-        }
+        t.verifier_couches(p.sorte == SorteDalle::TerrePlein)?;
         let niveau = match &p.niveau {
             Some(id) => self.niveau(id).ok_or("Niveau introuvable.")?.id.clone(),
             None => self.niveaux.first().map(|n| n.id.clone()).unwrap_or_else(|| identifiant_natif("niveau", "niveau-0")),
@@ -512,7 +510,8 @@ impl Projet {
             sorte: p.sorte,
             decalage: p.decalage,
             pentes: p.pente.map(|a| contours.iter().map(|c| vec![Some(a); c.len()]).collect()).unwrap_or_default(),
-            talus_dessus: false, remblais: Vec::new(), type_remblai: None,
+            // terre-plein : talus depuis l'arête du dessus (remblai jusqu'à la face haute)
+            talus_dessus: p.sorte == SorteDalle::TerrePlein, remblais: Vec::new(), type_remblai: None, terrain: None,
             contours, croquis: Vec::new(),
             origine: None,
         });
@@ -586,8 +585,8 @@ impl Projet {
             Some(id) => Some(self.type_mur(id).ok_or("Type de mur introuvable.")?.clone()),
             None => None,
         };
-        if compose.as_ref().is_some_and(|t| t.couches.is_empty() || t.couches.iter().any(|c| !(c.epaisseur > 0.0 && c.epaisseur.is_finite()))) {
-            return Err("Le type de mur doit avoir des couches d’épaisseur positive.".into());
+        if let Some(t) = &compose {
+            t.verifier_couches(false)?;
         }
         let existant = match &compose {
             Some(t) => Some(t.id.clone()),
@@ -608,7 +607,7 @@ impl Projet {
         if existant.is_none() {
             self.types_murs.push(TypeCompose { sorte: None, id: type_mur.clone(), nom: format!("Mur · {} mm", p.epaisseur), couches: vec![Couche { materiau: None, epaisseur: p.epaisseur, ..Default::default() }], categorie: None, couches_detaillees: true, origine: None });
         }
-        let compose = compose.is_some_and(|t| t.couches.len() > 1);
+        let compose = compose.is_some_and(|t| t.couches_epaisses().len() > 1);
         if self.phases.is_empty() { self.phases.push(p.phase.clone().unwrap_or_else(|| "Projet".into())); }
         if self.sous_projets.is_empty() { self.sous_projets.push(p.sous_projet.clone().unwrap_or_else(|| "A".into())); }
         let contrainte = match &p.niveau_haut {

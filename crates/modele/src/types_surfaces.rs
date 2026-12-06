@@ -12,7 +12,9 @@ impl TypeCompose {
             SorteDalle::Dalle => (200.0, FonctionCouche::Structure),
             SorteDalle::Sol => (15.0, FonctionCouche::Finition),
             SorteDalle::Plafond => (25.0, FonctionCouche::Finition),
-            SorteDalle::Toiture | SorteDalle::TerrePlein => (300.0, FonctionCouche::Structure),
+            SorteDalle::Toiture => (300.0, FonctionCouche::Structure),
+            // terre-plein : surface sans épaisseur, le remblai fait le volume
+            SorteDalle::TerrePlein => (0.0, FonctionCouche::Membrane),
         };
         TypeCompose {
             id: String::new(),
@@ -24,6 +26,35 @@ impl TypeCompose {
             sorte: Some(sorte),
         }
     }
+
+    /// Couches qui ont une épaisseur (hors membranes) et décalage du milieu de chacune
+    /// (murs : un mur d'assemblage par couche).
+    pub fn couches_epaisses(&self) -> Vec<(&Couche, f64)> {
+        self.couches.iter().zip(self.decalages_couches()).filter(|(c, _)| c.fonction != FonctionCouche::Membrane).collect()
+    }
+
+    /// Couches valides : une au moins ; membrane de 0 mm, les autres d'épaisseur
+    /// positive ; épaisseur totale positive sauf si `sans_epaisseur` (terre-plein).
+    pub fn verifier_couches(&self, sans_epaisseur: bool) -> Result<(), String> {
+        verifier_couches(&self.nom, &self.couches, sans_epaisseur)
+    }
+}
+
+/// Règles des couches d'un type composé nommé `nom` (voir `TypeCompose::verifier_couches`).
+pub fn verifier_couches(nom: &str, couches: &[Couche], sans_epaisseur: bool) -> Result<(), String> {
+    if couches.is_empty() {
+        return Err(format!("{nom} : aucune couche."));
+    }
+    for c in couches {
+        let membrane = c.fonction == FonctionCouche::Membrane;
+        if !c.epaisseur.is_finite() || (membrane && c.epaisseur != 0.0) || (!membrane && c.epaisseur <= 0.0) {
+            return Err(format!("{nom} : épaisseur non valide (membrane : 0 mm ; autres couches : épaisseur positive)."));
+        }
+    }
+    if !sans_epaisseur && couches.iter().map(|c| c.epaisseur).sum::<f64>() <= 0.0 {
+        return Err(format!("{nom} : il faut au moins une couche d'épaisseur positive."));
+    }
+    Ok(())
 }
 
 impl Projet {

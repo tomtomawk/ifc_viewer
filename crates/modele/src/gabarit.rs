@@ -170,12 +170,12 @@ impl Gabarit {
         if g.format != FORMAT {
             return Err(format!("Ce fichier n'est pas un gabarit ({FORMAT})."));
         }
-        let couches_valides = |cs: &[Couche]| !cs.is_empty() && cs.iter().all(|c| c.epaisseur > 0.0 && c.epaisseur.is_finite());
-        if let Some(t) = g.types_murs.iter().find(|t| !couches_valides(&t.couches)) {
-            return Err(format!("Gabarit : le type de mur « {} » doit avoir des couches d'épaisseur positive.", t.nom));
+        use crate::types_surfaces::verifier_couches;
+        for t in &g.types_murs {
+            verifier_couches(&t.nom, &t.couches, false).map_err(|e| format!("Gabarit : {e}"))?;
         }
-        if let Some(t) = g.types_surfaces.iter().find(|t| !couches_valides(&t.couches)) {
-            return Err(format!("Gabarit : le type « {} » doit avoir des couches d'épaisseur positive.", t.nom));
+        for t in &g.types_surfaces {
+            verifier_couches(&t.nom, &t.couches, t.sorte == crate::SorteDalle::TerrePlein).map_err(|e| format!("Gabarit : {e}"))?;
         }
         if let Some(t) = g.types_vues.iter().find(|t| !(t.echelle > 0.0 && t.profondeur > 0.0)) {
             return Err(format!("Gabarit : le type de vue « {} » doit avoir une échelle et une profondeur positives.", t.nom));

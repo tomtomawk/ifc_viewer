@@ -165,9 +165,11 @@ fn contenu(p: &Projet) -> Result<Step, String> {
         let mut couches = Vec::new();
         for c in &t.couches {
             let bas = haut - c.epaisseur;
-            if c.fonction != FonctionCouche::LameAir {
-                let tris: Vec<_> = pente::couche(&d.contours, &plans, z, bas, haut).into_iter().map(|t| t.map(|v| v * 1000.0)).collect();
-                couches.push((c.materiau.as_deref(), tris));
+            // membrane : surface d'un élément sans épaisseur, rien sinon (comme la vue 3D)
+            let membrane = c.fonction == FonctionCouche::Membrane;
+            if c.fonction != FonctionCouche::LameAir && !(membrane && t.epaisseur() > 0.0) {
+                let tris = if membrane { pente::surface_membrane(&d.contours, &plans, z, haut) } else { pente::couche(&d.contours, &plans, z, bas, haut) };
+                couches.push((c.materiau.as_deref(), tris.into_iter().map(|t| t.map(|v| v * 1000.0)).collect::<Vec<_>>()));
             }
             haut = bas;
         }
