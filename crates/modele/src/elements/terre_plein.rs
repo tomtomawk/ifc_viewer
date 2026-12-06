@@ -136,6 +136,15 @@ impl Sol {
 }
 
 
+/// Décalage (mm) vers l'intérieur d'un morceau, pour évaluer une hauteur discontinue
+/// (prolongement d'une paroi sans talus) du côté de ce morceau.
+const COTE: f64 = 0.01;
+
+/// Point `p` décalé de `COTE` vers `centre`.
+fn vers_centre(p: DVec2, centre: DVec2) -> DVec2 {
+    p + (centre - p).normalize_or_zero() * COTE
+}
+
 /// Polygone convexe `sujet` découpé par le triangle `t` (sens direct).
 fn decouper(sujet: &[DVec2], t: &[DVec2; 3]) -> Vec<DVec2> {
     let mut poly = sujet.to_vec();
@@ -290,7 +299,23 @@ impl Plateforme {
         }
         let cadre = [[mn.x, mn.y], [mx.x, mn.y], [mx.x, mx.y], [mn.x, mx.y]];
         regions.extend(trianguler(&cadre, &exterieurs).into_iter().map(|t| (t, false)));
-        Some(Plateforme { zr, zt, contours: d.contours.clone(), aretes, mn, mx, pas, regions })
+        let mut pf = Plateforme { zr, zt, contours: d.contours.clone(), aretes, mn, mx, pas, regions };
+        // hauteur des talus discontinue au prolongement d'une arête sans talus : régions
+        // extérieures coupées le long de ces demi-droites, chaque côté évalué à part
+        for (a, b, loin) in pf.prolongements() {
+            pf.regions = pf.regions.into_iter().flat_map(|(t, dedans)| {
+                let f = |p: &DVec2| loin.dot(*p - a);
+                if dedans || t.iter().all(|p| f(p) >= -1e-9) || t.iter().all(|p| f(p) <= 1e-9) || t.iter().all(|p| (b - a).dot(*p - a) < 0.0) {
+                    return vec![(t, dedans)];
+                }
+                let mut v = Vec::new();
+                for poly in [couper(&t, |p| f(p), |p, q, s| *p + (*q - *p) * s), couper(&t, |p| -f(p), |p, q, s| *p + (*q - *p) * s)] {
+                    v.extend((1..poly.len().saturating_sub(1)).map(|k| ([poly[0], poly[k], poly[k + 1]], false)).filter(|(x, _)| (x[1] - x[0]).perp_dot(x[2] - x[0]) > 1e-6));
+                }
+                v
+            }).collect();
+        }
+        Some(pf)
     }
 
     fn interieur(&self, p: DVec2) -> bool {
@@ -355,6 +380,71 @@ impl Plateforme {
         v
     }
 
+    /// Demi-droites où la hauteur des talus saute (prolongement d'une arête sans talus
+    /// dans un angle saillant, perpendiculaire à son extrémité dans un angle rentrant) :
+    /// départ, point au bord du cadre, direction du côté infini (terrain naturel).
+    fn prolongements(&self) -> Vec<(DVec2, DVec2, DVec2)> {
+        let l = (self.mx - self.mn).length();
+        let mut v = Vec::new();
+        for x in self.aretes.iter().filter(|x| x.pente.is_none()) {
+            let t = (x.b - x.a).normalize_or_zero();
+            v.push(if x.saillant_debut { (x.a, x.a - t * l, x.n) } else { (x.a, x.a - x.n * l, -t) });
+            v.push(if x.saillant_fin { (x.b, x.b + t * l, x.n) } else { (x.b, x.b - x.n * l, t) });
+        }
+        v
+    }
+
+    /// Parois le long des prolongements : `haut` évalué du côté infini, `bas` de l'autre
+    /// (points hors du contour seulement), tournées vers le côté de `bas`.
+    fn parois_prolongements(&self, haut: impl Fn(DVec2) -> Option<f64>, bas: impl Fn(DVec2) -> Option<f64>, haut_loin: bool, tris: &mut Vec<[DVec3; 3]>) {
+        let dehors = |f: &dyn Fn(DVec2) -> Option<f64>, p: DVec2| (!self.interieur(p)).then(|| f(p)).flatten();
+        for (a, b, loin) in self.prolongements() {
+            let n_haut = if haut_loin { loin } else { -loin };
+            self.paroi(a, b, n_haut, |p| dehors(&haut, p), |p| dehors(&bas, p), tris);
+        }
+    }
+
+    /// Paroi verticale de `a` à `b` entre `bas` et `haut` (là où `haut > bas`) : `haut`
+    /// évalué juste du côté `n_haut`, `bas` juste de l'autre côté ; tournée vers `-n_haut`.
+    fn paroi(&self, a: DVec2, b: DVec2, n_haut: DVec2, haut: impl Fn(DVec2) -> Option<f64>, bas: impl Fn(DVec2) -> Option<f64>, tris: &mut Vec<[DVec3; 3]>) {
+        let l = a.distance(b);
+        if l < 1e-6 {
+            return;
+        }
+        // évalués aussi un peu en deçà des extrémités : valeur prise sur la paroi
+        let milieu = (a + b) * 0.5;
+        let (haut, bas) = (|p: DVec2| haut(vers_centre(p, milieu) + n_haut * COTE), |p: DVec2| bas(vers_centre(p, milieu) - n_haut * COTE));
+        let normale = -n_haut;
+        let n = (l / self.pas).ceil().max(1.0) as usize;
+        for k in 0..n {
+            let (mut p, mut q) = (a + (b - a) * (k as f64 / n as f64), a + (b - a) * ((k + 1) as f64 / n as f64));
+            let (Some(mut hp), Some(mut hq), Some(mut bp), Some(mut bq)) = (haut(p), haut(q), bas(p), bas(q)) else { continue };
+            let (dp, dq) = (hp - bp, hq - bq);
+            // moins de 1 mm : écart dû au décalage `COTE` le long d'un talus, pas une paroi
+            if dp <= 1.0 && dq <= 1.0 {
+                continue;
+            }
+            if dp < 0.0 || dq < 0.0 {
+                let s = dp / (dp - dq);
+                let (m, hm, bm) = (p + (q - p) * s, hp + (hq - hp) * s, bp + (bq - bp) * s);
+                if dp < 0.0 {
+                    p = m;
+                    hp = hm;
+                    bp = bm;
+                } else {
+                    q = m;
+                    hq = hm;
+                    bq = bm;
+                }
+            }
+            let quad = [p.extend(bp), q.extend(bq), q.extend(hq), p.extend(hp)];
+            let n3 = (quad[1] - quad[0]).cross(quad[2] - quad[0]);
+            let quad = if n3.truncate().dot(normale) >= 0.0 { quad } else { [quad[1], quad[0], quad[3], quad[2]] };
+            tris.push([quad[0], quad[1], quad[2]]);
+            tris.push([quad[0], quad[2], quad[3]]);
+        }
+    }
+
     /// Paroi verticale le long des arêtes du contour, entre `bas(p)` et `haut(p)` là où
     /// `haut > bas`, tournée vers l'intérieur (`vers_interieur`) ou l'extérieur : arêtes
     /// sans talus, ou marche de l'épaisseur quand le talus part de l'arête du dessus.
@@ -374,33 +464,7 @@ impl Plateforme {
             if self.interieur((a + b) * 0.5 + normale * (l * 1e-3).min(1.0)) != vers_interieur {
                 normale = -normale;
             }
-            let n = (l / self.pas).ceil().max(1.0) as usize;
-            for k in 0..n {
-                let (mut p, mut q) = (a + (b - a) * (k as f64 / n as f64), a + (b - a) * ((k + 1) as f64 / n as f64));
-                let (Some(mut hp), Some(mut hq), Some(mut bp), Some(mut bq)) = (haut(p), haut(q), bas(p), bas(q)) else { continue };
-                let (dp, dq) = (hp - bp, hq - bq);
-                if dp <= 0.0 && dq <= 0.0 {
-                    continue;
-                }
-                if dp < 0.0 || dq < 0.0 {
-                    let s = dp / (dp - dq);
-                    let (m, hm, bm) = (p + (q - p) * s, hp + (hq - hp) * s, bp + (bq - bp) * s);
-                    if dp < 0.0 {
-                        p = m;
-                        hp = hm;
-                        bp = bm;
-                    } else {
-                        q = m;
-                        hq = hm;
-                        bq = bm;
-                    }
-                }
-                let quad = [p.extend(bp), q.extend(bq), q.extend(hq), p.extend(hp)];
-                let n3 = (quad[1] - quad[0]).cross(quad[2] - quad[0]);
-                let quad = if n3.truncate().dot(normale) >= 0.0 { quad } else { [quad[1], quad[0], quad[3], quad[2]] };
-                tris.push([quad[0], quad[1], quad[2]]);
-                tris.push([quad[0], quad[2], quad[3]]);
-            }
+            self.paroi(a, b, -normale, &haut, &bas, tris);
         }
     }
 
@@ -447,8 +511,9 @@ impl Plateforme {
                 if case.len() < 3 {
                     continue;
                 }
+                let centre = case.iter().map(|v| v.p).sum::<DVec2>() / case.len() as f64;
                 for v in &mut case {
-                    v.z = v.z.min(if *dedans { self.zr } else { self.deblai_ext(v.p) });
+                    v.z = v.z.min(if *dedans { self.zr } else { self.deblai_ext(vers_centre(v.p, centre)) });
                 }
                 sortie.push(case);
             }
@@ -595,16 +660,18 @@ fn calculer(projet: &Projet, d: &Dalle) -> Option<Remblai> {
                 if morceau.len() < 3 {
                     continue;
                 }
+                let centre = morceau.iter().sum::<DVec2>() / morceau.len() as f64;
                 let sommets: Option<Vec<(Sommet, f64)>> = morceau
                     .iter()
                     .map(|&p| {
+                        let q = vers_centre(p, centre);
                         // sans terrain : manque sous la plate-forme, ou là où un talus
                         // peut encore rencontrer le terrain
                         let Some(s) = sol.z(p) else {
                             r.hors_terrain |= *dedans || pf.ecart(p) < (pf.zt - sol.zmin).max(sol.zmax - pf.zt);
                             return None;
                         };
-                        let (dessus, fond) = if *dedans { (zr, zr) } else { (pf.remblai_ext(p).max(s - 1e7), pf.deblai_ext(p).min(s + 1e7)) };
+                        let (dessus, fond) = if *dedans { (zr, zr) } else { (pf.remblai_ext(q).max(s - 1e7), pf.deblai_ext(q).min(s + 1e7)) };
                         Some((Sommet { p, dessus, sol: s }, fond))
                     })
                     .collect();
@@ -663,6 +730,8 @@ fn calculer(projet: &Projet, d: &Dalle) -> Option<Remblai> {
     let dehors = |p: DVec2| sol.z(p).map(|s| pf.remblai_ext(p).max(s));
     pf.parois(dedans, dehors, false, &mut r.tris);
     pf.parois(dehors, dedans, true, &mut r.tris);
+    // remblai arrêté au prolongement d'une arête sans talus : paroi tournée vers le côté nu
+    pf.parois_prolongements(dehors, |p| sol.z(p), false, &mut r.tris);
     // rebouchage : paroi contre la plate-forme, de l'arête de départ au terrain naturel
     pf.parois_si(|x| x.remblai, |p| sol.z(p), |_| Some(pf.zt), true, &mut r.tris);
     Some(r)
@@ -734,160 +803,12 @@ fn creuser_terrain(projet: &Projet, t: &crate::elements::site::Terrain, pleins: 
         let dehors = |p: DVec2| z_terrain(p).map(|s| s.min(pf.deblai_ext(p)));
         let dedans = |p: DVec2| z_terrain(p).map(|s| s.min(pf.zr));
         pf.parois(dehors, dedans, true, &mut parois);
+        // déblai arrêté au prolongement d'une arête sans talus : terrain naturel du côté nu
+        pf.parois_prolongements(z_terrain, dehors, true, &mut parois);
     }
     Ok((surface, parois))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::elements::site::Terrain;
-
-    pub(super) fn projet(talus: Option<f64>) -> (Projet, Dalle) {
-        let mut p = Projet::nouveau("TP");
-        p.niveaux.push(crate::Niveau { id: "n0".into(), nom: "RDC".into(), altitude: 0.0, origine: None });
-        p.types_dalles.push(crate::TypeCompose { sorte: Some(crate::SorteDalle::TerrePlein), id: "tp".into(), nom: "Grave".into(), couches: vec![crate::Couche { epaisseur: 200.0, ..Default::default() }], categorie: Default::default(), couches_detaillees: true, origine: None });
-        // terrain plat à -1 m, 60 × 60 m
-        p.terrains.push(Terrain { id: "t".into(), nom: "TN".into(), contour: vec![[-30_000., -30_000., -1000.], [30_000., -30_000., -1000.], [30_000., 30_000., -1000.], [-30_000., 30_000., -1000.]], points: vec![], type_terrain: None });
-        let mut d = Dalle { variante: None, phase: None, sous_projet: None, id: "d".into(), nom: "Terre-plein".into(), type_dalle: "tp".into(), niveau: "n0".into(), sorte: SorteDalle::TerrePlein, decalage: 200.0, contours: vec![vec![[0., 0.], [10_000., 0.], [10_000., 10_000.], [0., 10_000.]]], pentes: vec![], croquis: Vec::new(), talus_dessus: false, remblais: Vec::new(), type_remblai: None, terrain: None, origine: None };
-        if let Some(t) = talus {
-            for k in 0..4 { d.definir_pente(0, k, Some(t)); }
-        }
-        p.dalles.push(d.clone());
-        (p, d)
-    }
-
-    #[test]
-    fn remblai_sans_talus_vaut_le_prisme() {
-        let (p, d) = projet(None);
-        let r = calculer(&p, &d).unwrap();
-        // 10 × 10 m sur 1 m
-        assert!((r.volume / 1e9 - 100.0).abs() < 0.01, "{}", r.volume / 1e9);
-        assert!((geometrie::volume(&r.tris) / 1e9 - 100.0).abs() < 0.5);
-    }
-
-    #[test]
-    fn remblai_avec_talus_ajoute_les_cones_et_les_prismes() {
-        let (p, d) = projet(Some(angle(1.0)));
-        let r = calculer(&p, &d).unwrap();
-        // talus 1/1 sur 1 m : 4 prismes triangulaires (10 × 0,5) et 4 pyramides d'angle
-        // (arêtiers : 1 × 1 × 1 / 3)
-        let attendu = 100.0 + 4.0 * 10.0 * 0.5 + 4.0 / 3.0;
-        assert!((r.volume / 1e9 - attendu).abs() < 0.3, "{} / {attendu}", r.volume / 1e9);
-        assert_eq!(libelle(angle(2.0 / 3.0)), "67 % (2/3)");
-        assert_eq!(libelle_court(angle(0.125)), "12.5 %");
-        assert!((depuis_pourcentage("67 %").unwrap() - angle(2.0 / 3.0)).abs() < 1e-9);
-        assert!((rapport(depuis_pourcentage("40").unwrap()) - 0.4).abs() < 1e-9);
-        assert_eq!(depuis_pourcentage("Sans talus"), None);
-    }
-}
-
-#[cfg(test)]
-mod tests_deblai {
-    use super::*;
-
-    #[test]
-    fn terre_plein_enterre_creuse_le_terrain() {
-        // terrain plat à -1 m ; dessus du terre-plein à -1,8 m (sous-face à -2 m) : déblai
-        // de 10 × 10 × 1 m, plus les talus 1/1
-        let (mut p, _) = tests::projet(Some(angle(1.0)));
-        p.dalles[0].decalage = -1800.0;
-        let r = calculer(&p, &p.dalles[0]).unwrap();
-        assert!(r.volume < 1e6, "{}", r.volume);
-        let attendu = 100.0 + 20.0 + 4.0 / 3.0;
-        assert!((r.deblai / 1e9 - attendu).abs() < 0.3, "{}", r.deblai / 1e9);
-        // terrain creusé jusqu'au fond de forme (-2 m), plus profond que son épaisseur
-        // nominale (0,5 m) : fond plat abaissé à 1 m sous la fouille (-3 m), profondeur
-        // effective 2 m (n° 14) ; le solide reste fermé
-        let t = p.terrains[0].clone();
-        for talus in [true, false] {
-            if !talus { for k in 0..4 { p.dalles[0].definir_pente(0, k, None); } }
-            let tris = solide_terrain(&p, &t, 500.0).unwrap();
-            let zmin = tris.iter().flatten().map(|v| v.z).fold(f64::INFINITY, f64::min);
-            assert!((zmin + 3000.0).abs() < 1.0, "fond plat : {zmin}");
-            let creuse = geometrie::volume(&tris) / 1e9;
-            // plein de 60 × 60 × 2 m moins la fouille (environ 121 m³ avec talus)
-            assert!(creuse > 7200.0 - 130.0 && creuse < 7200.0 - 95.0, "{creuse}");
-            // faces du dessus (tournées vers le haut) dans l'emprise : au fond de forme
-            let dessus: Vec<f64> = tris.iter().filter(|t| (t[1] - t[0]).cross(t[2] - t[0]).z > 0.0)
-                .flatten().filter(|v| v.x > 100.0 && v.x < 9900.0 && v.y > 100.0 && v.y < 9900.0).map(|v| v.z).collect();
-            assert!(!dessus.is_empty() && dessus.iter().all(|z| (z + 2000.0).abs() < 1.0), "{:?}", dessus.iter().take(5).collect::<Vec<_>>());
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests_talus {
-    use super::*;
-
-    #[test]
-    fn talus_arrete_au_droit_d_une_arete_sans_talus() {
-        // arête 1 (y = 0) sans talus : aucun remblai au-delà de son prolongement
-        let (mut p, _) = tests::projet(Some(angle(1.0)));
-        p.dalles[0].definir_pente(0, 0, None);
-        let r = calculer(&p, &p.dalles[0]).unwrap();
-        assert!(r.tris.iter().flatten().all(|v| v.y > -1.0), "remblai au-delà de la paroi");
-        // 100 + 3 prismes (10 × 0,5) + 2 pyramides d'angle (côté opposé)
-        let attendu = 100.0 + 15.0 + 2.0 / 3.0;
-        assert!((r.volume / 1e9 - attendu).abs() < 0.3, "{}", r.volume / 1e9);
-    }
-
-    #[test]
-    fn talus_depuis_l_arete_du_dessus() {
-        // dessus à +0,2 m, sous-face à 0, terrain à -1 m : talus de 1,2 m
-        let (mut p, _) = tests::projet(Some(angle(1.0)));
-        p.dalles[0].talus_dessus = true;
-        let r = calculer(&p, &p.dalles[0]).unwrap();
-        let attendu = 100.0 + 4.0 * 10.0 * 1.2 * 1.2 / 2.0 + 4.0 * 1.2f64.powi(3) / 3.0;
-        assert!((r.volume / 1e9 - attendu).abs() < 0.4, "{} / {attendu}", r.volume / 1e9);
-    }
-}
-
-#[cfg(test)]
-mod tests_rebouchage {
-    use super::*;
-
-    /// Terre-plein enterré : terrain à -1 m, fond de forme à -2 m, talus 1/1.
-    fn enterre() -> Projet {
-        let (mut p, _) = tests::projet(Some(angle(1.0)));
-        p.dalles[0].decalage = -1800.0;
-        p
-    }
-
-    #[test]
-    fn fouille_rebouchee_sur_toutes_les_aretes() {
-        let mut p = enterre();
-        for k in 0..4 { p.dalles[0].definir_remblai(0, k, true); }
-        let r = calculer(&p, &p.dalles[0]).unwrap();
-        // 4 prismes (10 × 0,5) et 4 pyramides d'angle (1/3) ; le déblai ne change pas
-        let attendu = 20.0 + 4.0 / 3.0;
-        assert!((r.rebouchage / 1e9 - attendu).abs() < 0.3, "{}", r.rebouchage / 1e9);
-        assert!((r.volume - r.rebouchage).abs() < 1e6);
-        assert!((r.deblai / 1e9 - (100.0 + attendu)).abs() < 0.3, "{}", r.deblai / 1e9);
-        // dessus au terrain naturel, fond à l'arête de départ
-        let (bas, haut) = r.tris.iter().flatten().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v.z), b.max(v.z)));
-        assert!((bas + 2000.0).abs() < 1.0 && (haut + 1000.0).abs() < 1.0, "{bas} {haut}");
-    }
-
-    #[test]
-    fn fouille_rebouchee_sur_une_arete() {
-        // arête 1 (y = 0) seule : son prisme et la moitié des deux pyramides d'angle
-        let mut p = enterre();
-        p.dalles[0].definir_remblai(0, 0, true);
-        let r = calculer(&p, &p.dalles[0]).unwrap();
-        let attendu = 5.0 + 2.0 / 6.0;
-        assert!((r.rebouchage / 1e9 - attendu).abs() < 0.1, "{}", r.rebouchage / 1e9);
-        assert!(r.tris.iter().flatten().all(|v| v.y < 1.0), "rebouchage hors de l'arête");
-        // solide fermé : flancs le long des arêtiers, paroi contre la plate-forme
-        assert!((geometrie::volume(&r.tris) / 1e9 - attendu).abs() < 0.1, "{}", geometrie::volume(&r.tris) / 1e9);
-    }
-
-    #[test]
-    fn remblai_sans_effet_hors_fouille() {
-        // plate-forme au-dessus du terrain : rien à reboucher
-        let (mut p, _) = tests::projet(Some(angle(1.0)));
-        for k in 0..4 { p.dalles[0].definir_remblai(0, k, true); }
-        let r = calculer(&p, &p.dalles[0]).unwrap();
-        assert!(r.rebouchage < 1e6, "{}", r.rebouchage);
-    }
-}
+#[path = "terre_plein_tests.rs"]
+mod tests_fichier;
