@@ -105,12 +105,8 @@ impl Application {
                 .weak(),
         );
         ui.collapsing("Placement par coordonnées", |ui| {
-            for (nom, coordonnee) in ["X", "Y"].into_iter().zip(&mut b.debut) {
-                ui.horizontal(|ui| {
-                    ui.label(nom);
-                    ui.add(egui::DragValue::new(coordonnee).speed(10.0).dimensions());
-                });
-            }
+            let [x, y, _] = &mut b.debut;
+            crate::zones::proprietes::coordonnees(ui, [x, y], |d| d.speed(10.0).dimensions());
             creation = ui.button("Créer le poteau").clicked();
         });
         if !creation {

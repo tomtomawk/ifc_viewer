@@ -243,12 +243,16 @@ impl Application {
         let mut c = ui.data(|d| d.get_temp::<[f64; 3]>(id)).unwrap_or(actuel);
         let mut fini = false;
         egui::Grid::new("coordonnees_origine").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
-            for (k, (nom, aide)) in [("X (E/O)", "Coordonnée est-ouest de l'origine"), ("Y (N/S)", "Coordonnée nord-sud de l'origine"), ("Z (NGF)", "Cote NGF de l'origine du projet (niveau 0) : la modifier remonte ou descend le projet par rapport au terrain")].into_iter().enumerate() {
-                ui.label(nom).on_hover_text(aide);
-                let r = ui.add(egui::DragValue::new(&mut c[k]).speed(10.0).dimensions());
-                fini |= r.drag_stopped() || r.lost_focus();
-                ui.end_row();
-            }
+            // X (est-ouest) et Y (nord-sud) sur une ligne, cote NGF à part
+            ui.label("Position").on_hover_text("X : coordonnée est-ouest, Y : nord-sud de l'origine");
+            let [x, y, z] = &mut c;
+            let r = crate::zones::proprietes::coordonnees(ui, [x, y], |d| d.speed(10.0).dimensions());
+            fini |= r.drag_stopped() || r.lost_focus();
+            ui.end_row();
+            ui.label("Z (NGF)").on_hover_text("Cote NGF de l'origine du projet (niveau 0) : la modifier remonte ou descend le projet par rapport au terrain");
+            let r = ui.add(egui::DragValue::new(z).speed(10.0).dimensions());
+            fini |= r.drag_stopped() || r.lost_focus();
+            ui.end_row();
         });
         if fini && c != actuel {
             ui.data_mut(|d| d.remove::<[f64; 3]>(id));

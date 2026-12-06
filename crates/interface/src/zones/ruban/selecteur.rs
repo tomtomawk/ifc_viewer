@@ -227,7 +227,9 @@ pub(crate) fn simple(ui: &mut egui::Ui, titre: &str, detail: Option<&str>, bulle
     let courant = lignes.iter().position(|l| l.courant);
     let vignette_entete = vignette.zip(courant).map(|(v, k)| move |p: &egui::Painter, r: egui::Rect, c: Color32| v(p, r, k, c));
     let bouton = entete(ui, titre, detail, bulle, vignette_entete.as_ref().map(|f| f as &dyn Fn(&egui::Painter, egui::Rect, Color32)));
-    let largeur = largeur_liste(ui, lignes.iter().map(|l| l.nom), 120.0, 0, 0.0);
+    // détail à droite (profil, dimensions) : sa largeur réelle, pour ne pas chevaucher le nom
+    let detail = lignes.iter().filter_map(|l| l.detail.as_deref()).map(|d| largeur_texte(ui, d, 11.0) + 8.0).fold(120.0f32, f32::max);
+    let largeur = largeur_liste(ui, lignes.iter().map(|l| l.nom), detail, 0, 0.0);
     let hauteur = lignes.iter().map(|l| if l.sous_titre.is_some() { HAUTEUR_LIGNE_DOUBLE } else { HAUTEUR_LIGNE }).sum::<f32>()
         + if ajout.is_some() { HAUTEUR_LIGNE + 12.0 } else { 4.0 };
     let mut choix = Choix::default();

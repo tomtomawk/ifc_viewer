@@ -9,6 +9,22 @@ pub(crate) fn largeur_niveau(ui: &egui::Ui) -> f32 {
     (ui.available_width() - 80.0).clamp(48.0, 110.0)
 }
 
+/// Coordonnées sur une ligne, chaque champ préfixé de son axe (X, Y, Z) et réglé par
+/// `reglage` (unité, pas) ; réponse réunie des champs (modifié, glissement fini…).
+pub(crate) fn coordonnees<'a>(ui: &mut egui::Ui, valeurs: impl IntoIterator<Item = &'a mut f64>, reglage: impl Fn(egui::DragValue<'a>) -> egui::DragValue<'a>) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let mut reponse: Option<egui::Response> = None;
+        for (v, axe) in valeurs.into_iter().zip(["X ", "Y ", "Z "]) {
+            let r = ui.add(reglage(egui::DragValue::new(v).prefix(axe)));
+            reponse = Some(match reponse { Some(t) => t.union(r), None => r });
+        }
+        reponse
+    })
+    .inner
+    .unwrap_or_else(|| ui.label(""))
+}
+
 pub(crate) fn champs_talus(ui: &mut egui::Ui, d: &mut modele::Dalle, c: usize, k: usize) -> bool {
     use modele::elements::terre_plein as tp;
     let mut change = false;

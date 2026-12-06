@@ -11,11 +11,8 @@ pub(crate) fn reglages_cartouche(ui: &mut egui::Ui, p: &modele::Projet, f: &doc:
     let c = &mut g.cartouches[i];
     let [l, h] = doc::taille_cartouche(p, &c.famille);
     egui::Grid::new("cartouche_place").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
-        ui.label("Position X");
-        ui.add(egui::DragValue::new(&mut c.position[0]).speed(1.0).max_decimals(1).suffix(" mm"));
-        ui.end_row();
-        ui.label("Position Y");
-        ui.add(egui::DragValue::new(&mut c.position[1]).speed(1.0).max_decimals(1).suffix(" mm"));
+        ui.label("Position");
+        crate::zones::proprietes::coordonnees(ui, &mut c.position, |d| d.speed(1.0).max_decimals(1).suffix(" mm"));
         ui.end_row();
         ui.label("Taille");
         ui.label(format!("{l:.0} × {h:.0} mm"));

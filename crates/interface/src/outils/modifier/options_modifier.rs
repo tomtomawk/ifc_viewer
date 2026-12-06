@@ -67,12 +67,7 @@ impl Application {
                     }
                     let mut appliquer = false;
                     ui.collapsing("Saisie chiffrée", |ui| {
-                        for (nom, v) in ["X", "Y", "Z"].into_iter().zip(&mut self.bim.delta) {
-                            ui.horizontal(|ui| {
-                                ui.label(nom);
-                                ui.add(egui::DragValue::new(v).speed(10.0).dimensions());
-                            });
-                        }
+                        crate::zones::proprietes::coordonnees(ui, &mut self.bim.delta, |d| d.speed(10.0).dimensions());
                         appliquer = ui.add_enabled(!ids.is_empty(), egui::Button::new("Appliquer")).clicked();
                     });
                     if appliquer

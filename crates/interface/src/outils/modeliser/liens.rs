@@ -54,14 +54,12 @@ impl Application {
                 let mut valider = ui.checkbox(&mut v.visible, "Visible").changed();
                 ui.label(RichText::new(&l.chemin).small().weak()).on_hover_text(&l.chemin);
                 egui::Grid::new(("position_lien", &l.id)).num_columns(2).show(ui, |ui| {
-                    for (i, axe) in ["X", "Y", "Z"].into_iter().enumerate() {
-                        ui.label(axe);
-                        let mut m = v.decalage[i] / 1000.0;
-                        let r = ui.add(egui::DragValue::new(&mut m).speed(0.05).suffix(" m").max_decimals(3));
-                        v.decalage[i] = m * 1000.0;
-                        valider |= r.drag_stopped() || r.lost_focus();
-                        ui.end_row();
-                    }
+                    ui.label("Décalage");
+                    let mut m = v.decalage.map(|x| x / 1000.0);
+                    let r = crate::zones::proprietes::coordonnees(ui, &mut m, |d| d.speed(0.05).suffix(" m").max_decimals(3));
+                    v.decalage = m.map(|x| x * 1000.0);
+                    valider |= r.drag_stopped() || r.lost_focus();
+                    ui.end_row();
                     ui.label("Rotation");
                     let r = ui.add(egui::DragValue::new(&mut v.rotation).speed(0.5).range(-360.0..=360.0).suffix(" °").max_decimals(2));
                     valider |= r.drag_stopped() || r.lost_focus();

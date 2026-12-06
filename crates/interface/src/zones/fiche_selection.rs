@@ -112,12 +112,18 @@ fn selecteur_limite(_: &mut Application, ui: &mut egui::Ui, _: &str) {
 fn selecteur_quadrillage(_: &mut Application, ui: &mut egui::Ui, _: &str) {
     entete_generique(ui, "Quadrillage", None);
 }
-/// Poteau ou poutre : genre et type de section.
+/// Poteau ou poutre : type de section, choisi dans le sélecteur standard.
 fn selecteur_poteau(a: &mut Application, ui: &mut egui::Ui, id: &str) {
     let Some((p, _)) = &a.natif else { return };
     let Some(b) = p.barres.iter().find(|b| b.id == id) else { return };
-    let section = p.type_barre(b).map(|t| t.nom.as_str());
-    entete_generique(ui, nom_barre(b), section);
+    let choix = crate::outils::modeliser::types_section::selecteur_types_section(ui, p, b.genre, &b.type_barre, false);
+    let types = p.types_section(b.genre);
+    let commande = choix.ligne.map(|k| types[k].id.clone()).filter(|t| *t != b.type_barre).map(|type_barre| {
+        // la fiche reprend la barre du modèle (`barre_editee` oubliée)
+        a.bim.barre_editee = None;
+        Commande::Barre { barre: modele::Barre { type_barre, ..b.clone() } }
+    });
+    executer(a, commande);
 }
 
 fn nom_barre(b: &modele::Barre) -> &'static str {
@@ -246,11 +252,7 @@ fn parametres_composant(a: &mut Application, ui: &mut egui::Ui, id: &str) {
             change |= ui.text_edit_singleline(&mut x.nom).changed();
             ui.end_row();
             ui.label("Position");
-            ui.horizontal(|ui| {
-                for v in &mut x.position {
-                    change |= ui.add(egui::DragValue::new(v).speed(10.0).dimensions()).changed();
-                }
-            });
+            change |= crate::zones::proprietes::coordonnees(ui, &mut x.position, |d| d.speed(10.0).dimensions()).changed();
             ui.end_row();
             // niveau et décalage sur une ligne, comme la base d'un mur
             ui.label("Niveau");
@@ -446,26 +448,14 @@ fn parametres_annotation(a: &mut Application, ui: &mut egui::Ui, id: &str) {
                 F::Etiquette { point, .. } => {
                     ui.horizontal(|ui| {
                         ui.label("Position");
-                        for x in point {
-                            change |= ui
-                                .add(egui::DragValue::new(x).speed(10.0).dimensions())
-                                .changed();
-                        }
+                        change |= crate::zones::proprietes::coordonnees(ui, point, |d| d.speed(10.0).dimensions()).changed();
                     });
                 }
                 F::Ligne { debut, fin } => {
                     for (nom, point) in [("Départ", debut), ("Arrivée", fin)] {
                         ui.horizontal(|ui| {
                             ui.label(nom);
-                            for x in point {
-                                change |= ui
-                                    .add(
-                                        egui::DragValue::new(x)
-                                            .speed(10.0)
-                                            .dimensions(),
-                                    )
-                                    .changed();
-                            }
+                            change |= crate::zones::proprietes::coordonnees(ui, point, |d| d.speed(10.0).dimensions()).changed();
                         });
                     }
                 }

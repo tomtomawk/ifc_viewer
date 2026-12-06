@@ -56,11 +56,8 @@ impl Application {
                 ui.heading("Nomenclature posée");
                 ui.label(RichText::new(&nom).strong());
                 egui::Grid::new("table_posee").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
-                    ui.label("Position X");
-                    ui.add(egui::DragValue::new(&mut n.position[0]).speed(1.0).max_decimals(1).suffix(" mm"));
-                    ui.end_row();
-                    ui.label("Position Y");
-                    ui.add(egui::DragValue::new(&mut n.position[1]).speed(1.0).max_decimals(1).suffix(" mm"));
+                    ui.label("Position");
+                    crate::zones::proprietes::coordonnees(ui, &mut n.position, |d| d.speed(1.0).max_decimals(1).suffix(" mm"));
                     ui.end_row();
                 });
                 ui.label(RichText::new("Coin haut gauche du tableau ; colonnes et regroupement : ouvrir la nomenclature").small().weak());
@@ -84,11 +81,8 @@ impl Application {
                         .on_disabled_hover_text("Échelle contrôlée par le gabarit de vue.")
                         .on_hover_text("Échelle commune à la vue et à ses placements sur les feuilles.");
                     ui.end_row();
-                    ui.label("Position X");
-                    ui.add(egui::DragValue::new(&mut v.position[0]).speed(1.0).max_decimals(1).suffix(" mm"));
-                    ui.end_row();
-                    ui.label("Position Y");
-                    ui.add(egui::DragValue::new(&mut v.position[1]).speed(1.0).max_decimals(1).suffix(" mm"));
+                    ui.label("Position");
+                    crate::zones::proprietes::coordonnees(ui, &mut v.position, |d| d.speed(1.0).max_decimals(1).suffix(" mm"));
                     ui.end_row();
                 });
                 if let Some(i) = source.filter(|_| echelle != echelle_avant) {

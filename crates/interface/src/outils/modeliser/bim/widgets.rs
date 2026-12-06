@@ -102,11 +102,10 @@ pub(crate) fn barre_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Pro
             ui.label("Contrainte haute");
             sommet_poteau_ui(ui, b, p);
             ui.end_row();
-            for (nom, i) in [("X", 0), ("Y", 1)] {
-                ui.label(nom);
-                ui.add(egui::DragValue::new(&mut b.debut[i]).speed(10.0).dimensions());
-                ui.end_row();
-            }
+            ui.label("Position");
+            let [x, y, _] = &mut b.debut;
+            crate::zones::proprietes::coordonnees(ui, [x, y], |d| d.speed(10.0).dimensions());
+            ui.end_row();
         } else {
             // poutre : cote de l'arase à chaque extrémité (différentes : poutre inclinée)
             for (nom, z) in [("Décalage départ", &mut b.debut[2]), ("Décalage arrivée", &mut b.fin[2])] {
@@ -120,9 +119,6 @@ pub(crate) fn barre_ui(ui: &mut egui::Ui, b: &mut modele::Barre, p: &modele::Pro
             ui.add(egui::DragValue::new(&mut b.rotation).speed(1.0).suffix(" °"));
             ui.end_row();
         }
-        ui.label("Type");
-        crate::outils::modeliser::types_section::choix_type_section(ui, p, b.genre, &mut b.type_barre);
-        ui.end_row();
     });
     if poteau {
         b.fin[0] = b.debut[0];
@@ -172,9 +168,7 @@ pub(crate) fn points_ui(ui: &mut egui::Ui, points: &mut [[f64; 2]; 2]) {
     for (k, p) in points.iter_mut().enumerate() {
         ui.horizontal(|ui| {
             ui.label(format!("Point {}", k + 1));
-            for v in p {
-                ui.add(egui::DragValue::new(v).speed(10.0).dimensions());
-            }
+            crate::zones::proprietes::coordonnees(ui, p, |d| d.speed(10.0).dimensions());
         });
     }
 }
