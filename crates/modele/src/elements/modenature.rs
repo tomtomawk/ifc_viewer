@@ -95,6 +95,36 @@ impl Projet {
         let (bas, haut) = self.bas_haut(c).ok_or("Contrainte de hauteur non valide.")?;
         Ok((decaler_axe(&c.axe, signe * e / 2.0), signe, bas, haut))
     }
+
+    /// Profilé `id` sur une face droite : début et fin sur la face (plan, mm) et altitude
+    /// de l'origine de sa section. None : profilé absent ou face courbe.
+    pub fn ligne_modenature(&self, id: &str) -> Option<([f64; 2], [f64; 2], f64)> {
+        let m = self.modenatures.iter().find(|m| m.id == id)?;
+        let (Axe::Droit { debut, fin }, _, bas, haut) = self.face_modenature(m).ok()? else { return None };
+        let (a, b) = (DVec2::from_array(debut), DVec2::from_array(fin));
+        let u = (b - a).try_normalize()?;
+        let point = |s: f64| (a + u * s).to_array();
+        let z = if m.depuis_haut { haut - m.hauteur } else { bas + m.hauteur };
+        Some((point(m.debut.unwrap_or(0.0)), point(m.fin.unwrap_or(a.distance(b))), z))
+    }
+
+    /// Profilé `id` dont la fin (sinon le début) est portée à la projection de `p` (plan,
+    /// mm) sur sa face droite, bornée au mur ; au bout du mur, la borne est retirée (le
+    /// profilé suit alors la longueur du mur).
+    pub fn modenature_avec_extremite(&self, id: &str, fin: bool, p: [f64; 2]) -> Result<Modenature, String> {
+        let mut m = self.modenatures.iter().find(|m| m.id == id).cloned().ok_or("Profilé absent.")?;
+        let (Axe::Droit { debut, fin: bout }, ..) = self.face_modenature(&m)? else { return Err("Profilé sur une face courbe : régler début et fin dans Propriétés.".into()) };
+        let (a, b) = (DVec2::from_array(debut), DVec2::from_array(bout));
+        let longueur = a.distance(b);
+        let u = (b - a).try_normalize().ok_or("Face de longueur nulle.")?;
+        let s = (DVec2::from_array(p) - a).dot(u);
+        if !s.is_finite() { return Err("Coordonnées non finies.".into()); }
+        let s = s.clamp(0.0, longueur);
+        let (s0, s1) = if fin { (m.debut.unwrap_or(0.0), s) } else { (s, m.fin.unwrap_or(longueur)) };
+        if s1 - s0 < 1.0 { return Err("Profilé : le début doit rester avant la fin.".into()); }
+        if fin { m.fin = (s < longueur - 0.5).then_some(s) } else { m.debut = (s > 0.5).then_some(s) }
+        Ok(m)
+    }
 }
 
 type Booleen = fn(&[Tri], &[Tri], noyau::csg::Op, f64) -> Option<Vec<Tri>>;

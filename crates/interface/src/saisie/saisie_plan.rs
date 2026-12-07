@@ -114,7 +114,7 @@ impl Application {
         let ids=self.selection_bim();
         if ids.len()!=1 {return None;}
         let id=ids[0].clone();
-        if let Some((a, b, z)) = projet.ligne_poutre(&id) { return Some((id, a, b, z, 0.0)); }
+        if let Some((a, b, z)) = projet.ligne_poutre(&id).or_else(|| projet.ligne_modenature(&id)) { return Some((id, a, b, z, 0.0)); }
         let (_, _, z) = projet.axe_element(&id)?;
         let (a, b, ecart) = projet.ligne_justification(&id)?;
         Some((id, a, b, z, ecart))

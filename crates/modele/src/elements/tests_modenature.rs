@@ -74,3 +74,26 @@ fn mur_courbe_et_refus() {
     let q = Projet::lire_json(&p.json().unwrap()).unwrap();
     assert_eq!(q.types_modenatures, p.types_modenatures);
 }
+
+#[test]
+fn extremites_par_poignees() {
+    let (mut p, id) = projet(false, droit());
+    p.modenatures.push(Modenature { id: "m".into(), nom: "Bandeau".into(), mur: id, type_modenature: "bandeau".into(), interieur: false, hauteur: 1000.0, depuis_haut: false, debut: None, fin: None });
+    let (a, b, z) = p.ligne_modenature("m").unwrap();
+    let e = p.type_mur(&p.murs[0].type_mur).unwrap().epaisseur() / 2.0;
+    assert_eq!((a, b), ([0.0, e], [4000.0, e]));
+    assert!((z - 1000.0).abs() < 1e-9);
+    // point hors de la face : projeté ; la fin au bout du mur retire la borne
+    let m = p.modenature_avec_extremite("m", true, [2500.0, 800.0]).unwrap();
+    assert_eq!((m.debut, m.fin), (None, Some(2500.0)));
+    let m = p.modenature_avec_extremite("m", false, [-300.0, 0.0]).unwrap();
+    assert_eq!(m.debut, None);
+    let m = p.modenature_avec_extremite("m", true, [9000.0, 0.0]).unwrap();
+    assert_eq!(m.fin, None);
+    p.modenatures[0].fin = Some(2500.0);
+    assert!(p.modenature_avec_extremite("m", false, [3000.0, 0.0]).is_err(), "début après la fin");
+    // face courbe : pas de poignées
+    let (mut q, id) = projet(false, Axe::Arc { debut: [0.0, 0.0], centre: [2000.0, 0.0], fin: [4000.0, 0.0], direct: true });
+    q.modenatures.push(Modenature { id: "m".into(), nom: "Bandeau".into(), mur: id, type_modenature: "bandeau".into(), interieur: false, hauteur: 1000.0, depuis_haut: false, debut: None, fin: None });
+    assert!(q.ligne_modenature("m").is_none());
+}

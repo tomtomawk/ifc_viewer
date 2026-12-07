@@ -272,7 +272,7 @@ impl Application {
         }
         let normale = egui::vec2(-axe.y, axe.x).normalized();
         let longueur = DVec2::from_array(a).distance(DVec2::from_array(b));
-        let longueur = if self.poignee_axe.is_none() && !self.est_poutre(&id) {
+        let longueur = if self.poignee_axe.is_none() && !self.est_poutre(&id) && !self.est_profile(&id) {
             longueur_mur_affichable(longueur)
         } else {
             longueur
@@ -323,7 +323,7 @@ impl Application {
                 }
                 return;
             }
-            if self.glisse_milieu.is_none() && self.vue_en_plan() && !self.est_poutre(&id) {
+            if self.glisse_milieu.is_none() && self.vue_en_plan() && !self.est_poutre(&id) && !self.est_profile(&id) {
                 self.cotes_murs_paralleles(ui, rect, &painter, &id, a, b, z, style);
             }
         }

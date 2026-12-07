@@ -77,6 +77,18 @@ impl Application {
             if let Some(c) = q.composants.iter_mut().find(|c| &c.id == id) { c.type_composant = choisi; }
             return Some(q);
         }
+        if let Some(m) = p.modenatures.iter().find(|m| &m.id == id) {
+            // profilé : même sélecteur qu'à la création (Dupliquer, nouveau type compris),
+            // avec le type du profilé sélectionné
+            let (mid, actuel) = (m.id.clone(), m.type_modenature.clone());
+            let creation = self.bim.modenature.type_id.replace(actuel.clone());
+            self.selecteur_modenature(ui);
+            ui.separator();
+            let choisi = std::mem::replace(&mut self.bim.modenature.type_id, creation).filter(|t| *t != actuel)?;
+            let mut q = self.natif.as_ref()?.0.clone();
+            q.modenatures.iter_mut().find(|x| x.id == mid)?.type_modenature = choisi;
+            return Some(q);
+        }
         // (élément, type actuel, types proposés (id, nom, détail), genre)
         enum Cible { Assemblage(String), Mur(String), Dalle(String), Ouverture(String) }
         let mur = p.murs.iter().find(|m| &m.id == id);
