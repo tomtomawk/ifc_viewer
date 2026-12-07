@@ -1,5 +1,6 @@
 //! Outil Profilé de mur (Modéliser → Construire) : sélecteur de type commun, paramètres
-//! de pose, clic sur un mur. La face est celle du côté cliqué ; en 3D, en coupe ou en
+//! de pose, clic sur un mur. La face est celle du côté cliqué, sauf face imposée
+//! dans les paramètres (Créer à l'identique l'impose) ; en 3D, en coupe ou en
 //! élévation, la hauteur est celle du point cliqué, en plan celle des paramètres.
 use crate::*;
 use modele::elements::modenature::{Modenature, TypeModenature};
@@ -11,10 +12,12 @@ pub(crate) struct ReglagesModenature {
     /// Hauteur de pose depuis la base (ou depuis le haut), mm : en plan.
     pub hauteur: f64,
     pub depuis_haut: bool,
+    /// Face imposée (vrai : intérieure) ; None : celle du côté cliqué.
+    pub interieur: Option<bool>,
 }
 
 impl Default for ReglagesModenature {
-    fn default() -> Self { Self { type_id: None, hauteur: 1000.0, depuis_haut: false } }
+    fn default() -> Self { Self { type_id: None, hauteur: 1000.0, depuis_haut: false, interieur: None } }
 }
 
 /// Types proposés quand le projet n'en a pas encore.
@@ -91,7 +94,14 @@ impl Application {
             ui.add(egui::DragValue::new(&mut r.hauteur).speed(10.0).dimensions()).on_hover_text("Hauteur de l'origine du profil, posé depuis un plan");
         });
         ui.checkbox(&mut r.depuis_haut, "Depuis le haut du mur");
-        ui.label(RichText::new("Face : celle du côté cliqué. En 3D, en coupe ou en élévation, la hauteur est celle du point cliqué.").weak().small());
+        ui.horizontal(|ui| {
+            ui.label("Face");
+            let texte = |f: Option<bool>| match f { None => "côté cliqué", Some(false) => "extérieure", Some(true) => "intérieure" };
+            egui::ComboBox::from_id_salt("face_modenature").selected_text(texte(r.interieur)).show_ui(ui, |ui| {
+                for f in [None, Some(false), Some(true)] { ui.selectable_value(&mut r.interieur, f, texte(f)); }
+            });
+        });
+        ui.label(RichText::new("En 3D, en coupe ou en élévation, la hauteur est celle du point cliqué.").weak().small());
     }
 
     /// Clic sur un mur : pose un profilé sur toute sa longueur.
@@ -120,7 +130,7 @@ impl Application {
         let q = glam::DVec2::new(monde.x, monde.y);
         let ext = p.face_modenature(&m)?;
         let int = p.face_modenature(&Modenature { interieur: true, ..m.clone() })?;
-        m.interieur = distance_axe(&int.0, q) < distance_axe(&ext.0, q);
+        m.interieur = r.interieur.unwrap_or_else(|| distance_axe(&int.0, q) < distance_axe(&ext.0, q));
         if !self.vue_en_plan() {
             let (_, _, bas, haut) = if m.interieur { int } else { ext };
             m.hauteur = ((if m.depuis_haut { haut - monde.z } else { monde.z - bas }) / 10.0).round() * 10.0;

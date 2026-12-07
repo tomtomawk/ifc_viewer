@@ -11,6 +11,8 @@ mod ouverture_vue;
 mod palettes;
 mod placement;
 mod poteau;
+#[cfg(test)]
+mod tests_identique;
 pub(crate) mod widgets;
 
 /// Tableau de nomenclature mis en cache : révision, clé de la nomenclature, lignes ou erreur.

@@ -1,4 +1,5 @@
-//! Éléments hors murs : escaliers, terrain, cadrage, dalles et toits en pente.
+//! Éléments hors murs : escaliers, terrain, cadrage, dalles et toits en pente ; genres
+//! des éléments du projet (`genre`).
 pub mod cadrage;
 pub mod croquis_dalle;
 pub mod generateur_vegetal;
@@ -11,6 +12,7 @@ pub mod escalier_balance;
 pub mod escalier_usage;
 pub mod garde_corps_hote;
 pub mod garde_corps;
+pub mod genre;
 pub mod modenature;
 pub mod pente;
 pub mod poutre;

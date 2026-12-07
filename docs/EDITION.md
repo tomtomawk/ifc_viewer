@@ -897,9 +897,16 @@ Sans champ de texte actif, taper deux lettres à la suite : `CS` créer à l'ide
 Suppr demande confirmation de suppression. `CS` reprend les paramètres des murs,
 éléments horizontaux à pente uniforme, poteaux, poutres, ouvertures natives simples,
 escaliers, garde-corps, composants (un végétal ouvre l'outil Arbre), pièces, terrains, limites de propriété,
-quadrillages, coupes, élévations et annotations. Il ouvre l'outil correspondant pour
+profilés (type, face imposée, hauteur, depuis le haut ; cliquer le mur hôte),
+niveaux (dans une coupe ou une élévation ouverte), quadrillages, coupes, élévations et
+annotations. Il ouvre l'outil correspondant pour
 un nouveau placement ou tracé ; les garde-corps d'un escalier se posent ensuite avec
-l'outil Garde-corps ou la barre d'options de l'escalier sélectionné.
+l'outil Garde-corps ou la barre d'options de l'escalier sélectionné. Les éléments
+importés (IFC, Revit), les liens IFC, les feuilles, les nomenclatures et les vues autres
+que coupes et élévations n'ont pas d'outil de création à recopier : `CS` le dit et
+indique la commande à utiliser. Chaque genre d'élément du modèle (`GenreElement`) est
+classé dans la table de `CS` : un genre ajouté ne compile pas tant qu'il n'y est pas
+traité ou refusé avec une raison.
 Les commandes Créer à l'identique et Supprimer sont aussi accessibles par leurs icônes dans l'onglet Modifier.
 Le sous-projet de base est `A` et la variante par défaut est `Principale` ; le contexte
 de la sélection est affiché dans Propriétés.
