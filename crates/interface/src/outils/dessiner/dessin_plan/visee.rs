@@ -44,13 +44,10 @@ impl Application {
     ) -> (DVec2, Accroche) {
         use crate::saisie::moteur_accrochage::{Geometrie, Visee, viser};
         // tolérance : 12 pixels en mm du plan de la vue
-        let tol = self
-            .vers_ecran(rect, c)
-            .zip(self.vers_ecran(rect, c + DVec2::X * 1000.0))
-            .map_or(200.0, |(a, b)| {
-                crate::saisie::moteur_accrochage::TOLERANCE_PX * 1000.0
-                    / (a.distance(b) as f64).max(1e-6)
-            });
+        // (le plus grand des deux axes : en élévation, l'un est vu par la tranche)
+        let ecran_1m = [DVec2::X, DVec2::Y].map(|v| self.vers_ecran(rect, c).zip(self.vers_ecran(rect, c + v * 1000.0)).map_or(0.0, |(a, b)| a.distance(b) as f64));
+        let ecran_1m = ecran_1m[0].max(ecran_1m[1]);
+        let tol = if ecran_1m > 1e-6 { crate::saisie::moteur_accrochage::TOLERANCE_PX * 1000.0 / ecran_1m } else { 200.0 };
         let source = Geometrie {
             geoms: self.geoms_trace(),
             droites: Vec::new(),
@@ -294,6 +291,21 @@ impl Application {
             }
         }
         geoms
+    }
+
+    /// Poignée glissée dans une vue presque horizontale (élévation, coupe, 3D rasante),
+    /// où le plan horizontal de l'élément est vu par la tranche : point du rayon `r0` +
+    /// t `dir` (mm) sur le plan vertical de la ligne de l'élément, rendu en plan. None si
+    /// la vue est dans l'axe de l'élément.
+    pub(crate) fn point_poignee_vertical(&self, r0: DVec3, dir: DVec3) -> Option<DVec2> {
+        let (_, a, b, _, _) = self.axe_selection()?;
+        let (a, b) = (DVec2::from_array(a), DVec2::from_array(b));
+        let d = (b - a).try_normalize()?;
+        let m = DVec3::new(-d.y, d.x, 0.0);
+        let den = m.dot(dir);
+        if den.abs() < 0.05 { return None; }
+        let p = r0 + dir * (m.dot(a.extend(0.0) - r0) / den);
+        Some(DVec2::new(p.x, p.y))
     }
 
     /// Poignée d’un mur ou d’une poutre : accrochages et cote depuis le point fixe.

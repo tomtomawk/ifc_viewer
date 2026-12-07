@@ -952,9 +952,8 @@ impl Application {
         let (r0, dir) = ((r0.as_dvec3() + s.origin) * 1000.0, dir.as_dvec3());
         let n = u.cross(h);
         let den = n.dot(dir);
-        if den.abs() < 1e-12 {
-            return None;
-        }
+        if den.abs() < 0.15 && (self.poignee_axe.is_some() || self.glisse_milieu.is_some()) { return self.point_poignee_vertical(r0, dir); }
+        if den.abs() < 1e-12 { return None; }
         let t = n.dot(o - r0) / den;
         let p = r0 + dir * t - o;
         Some(DVec2::new(p.dot(u), p.dot(h)))
