@@ -99,18 +99,22 @@ impl Projet {
     /// Profilé `id` sur une face droite : début et fin sur la face (plan, mm) et altitude
     /// de l'origine de sa section. None : profilé absent ou face courbe.
     pub fn ligne_modenature(&self, id: &str) -> Option<([f64; 2], [f64; 2], f64)> {
-        let m = self.modenatures.iter().find(|m| m.id == id)?;
+        let (a, b, z) = self.bouts_modenature(self.modenatures.iter().find(|m| m.id == id)?)?;
+        Some((a.to_array(), b.to_array(), z))
+    }
+
+    /// Début et fin (sans retrait) d'un profilé sur une face droite, et altitude.
+    fn bouts_modenature(&self, m: &Modenature) -> Option<(DVec2, DVec2, f64)> {
         let (Axe::Droit { debut, fin }, _, bas, haut) = self.face_modenature(m).ok()? else { return None };
         let (a, b) = (DVec2::from_array(debut), DVec2::from_array(fin));
         let u = (b - a).try_normalize()?;
-        let point = |s: f64| (a + u * s).to_array();
         let z = if m.depuis_haut { haut - m.hauteur } else { bas + m.hauteur };
-        Some((point(m.debut.unwrap_or(0.0)), point(m.fin.unwrap_or(a.distance(b))), z))
+        Some((a + u * m.debut.unwrap_or(0.0), a + u * m.fin.unwrap_or(a.distance(b)), z))
     }
 
     /// Profilé `id` dont la fin (sinon le début) est portée à la projection de `p` (plan,
-    /// mm) sur sa face droite, bornée au mur ; au bout du mur, la borne est retirée (le
-    /// profilé suit alors la longueur du mur).
+    /// mm) sur la droite de sa face, au-delà du mur compris ; au bout du mur, la borne
+    /// est retirée (le profilé suit alors la longueur du mur).
     pub fn modenature_avec_extremite(&self, id: &str, fin: bool, p: [f64; 2]) -> Result<Modenature, String> {
         let mut m = self.modenatures.iter().find(|m| m.id == id).cloned().ok_or("Profilé absent.")?;
         let (Axe::Droit { debut, fin: bout }, ..) = self.face_modenature(&m)? else { return Err("Profilé sur une face courbe : régler début et fin dans Propriétés.".into()) };
@@ -119,10 +123,9 @@ impl Projet {
         let u = (b - a).try_normalize().ok_or("Face de longueur nulle.")?;
         let s = (DVec2::from_array(p) - a).dot(u);
         if !s.is_finite() { return Err("Coordonnées non finies.".into()); }
-        let s = s.clamp(0.0, longueur);
         let (s0, s1) = if fin { (m.debut.unwrap_or(0.0), s) } else { (s, m.fin.unwrap_or(longueur)) };
         if s1 - s0 < 1.0 { return Err("Profilé : le début doit rester avant la fin.".into()); }
-        if fin { m.fin = (s < longueur - 0.5).then_some(s) } else { m.debut = (s > 0.5).then_some(s) }
+        if fin { m.fin = ((s - longueur).abs() > 0.5).then_some(s) } else { m.debut = (s.abs() > 0.5).then_some(s) }
         Ok(m)
     }
 }
@@ -141,8 +144,14 @@ pub fn solide(p: &Projet, m: &Modenature) -> Result<Vec<Tri>, String> {
     if aire(&section) < 0.0 { section.reverse(); }
     let (axe, signe, bas, haut) = p.face_modenature(m)?;
     let longueur = axe.longueur();
-    let s0 = m.debut.unwrap_or(0.0).max(0.0) + t.retrait;
-    let s1 = m.fin.unwrap_or(longueur).min(longueur) - t.retrait;
+    // face droite : prolongeable au-delà du mur, coupé en onglet contre un profilé qui le
+    // touche (sans retrait de ce côté) ; face courbe : bornée au mur
+    let droit = matches!(axe, Axe::Droit { .. });
+    let onglets = if droit { [onglet(p, m, t.creux, false), onglet(p, m, t.creux, true)] } else { [None, None] };
+    let retrait = |o: &Option<(DVec2, DVec2)>| if o.is_some() { 0.0 } else { t.retrait };
+    let (s0, s1) = (m.debut.unwrap_or(0.0), m.fin.unwrap_or(longueur));
+    let (s0, s1) = if droit { (s0, s1) } else { (s0.max(0.0), s1.min(longueur)) };
+    let (s0, s1) = (s0 + retrait(&onglets[0]), s1 - retrait(&onglets[1]));
     if s1 - s0 <= 1.0 || !s1.is_finite() || !s0.is_finite() { return Err(format!("{} : longueur nulle après retraits.", m.nom)); }
     let z = if m.depuis_haut { haut - m.hauteur } else { bas + m.hauteur };
     // creux : vers l'intérieur du mur ; ses sommets sur la face sortent d'1 mm pour une
@@ -154,7 +163,7 @@ pub fn solide(p: &Projet, m: &Modenature) -> Result<Vec<Tri>, String> {
         Axe::Droit { .. } => 1,
         Axe::Arc { .. } => (axe_angle(&axe) / (5f64.to_radians())).ceil().max(1.0) as usize,
     };
-    let sections: Vec<Vec<DVec3>> = (0..=n)
+    let mut sections: Vec<Vec<DVec3>> = (0..=n)
         .map(|k| {
             let s = s0 + (s1 - s0) * k as f64 / n as f64;
             let (q, u) = repere(&axe, s);
@@ -162,6 +171,15 @@ pub fn solide(p: &Projet, m: &Modenature) -> Result<Vec<Tri>, String> {
             section.iter().map(|v| { let h = q + nrm * (dx * v[0] + t.decalage + sortie(v[0])); DVec3::new(h.x, h.y, z + v[1]) }).collect()
         })
         .collect();
+    for (k, o) in [(0, onglets[0]), (n, onglets[1])] {
+        let Some((pt, plan)) = o else { continue };
+        let u = repere(&axe, s0).1;
+        for v in &mut sections[k] {
+            // glissé le long de la face jusqu'au plan vertical de l'onglet
+            let d = u * -((v.truncate() - pt).dot(plan) / u.dot(plan));
+            *v += d.extend(0.0);
+        }
+    }
     let mut tris = Vec::new();
     let c = section.len();
     for k in 0..n {
@@ -182,6 +200,29 @@ pub fn solide(p: &Projet, m: &Modenature) -> Result<Vec<Tri>, String> {
     let volume: f64 = tris.iter().map(|t| t[0].dot(t[1].cross(t[2]))).sum();
     if volume < 0.0 { for t in &mut tris { t.swap(1, 2); } }
     Ok(tris)
+}
+
+/// Écart (mm) sous lequel deux extrémités de profilés se touchent.
+const TOUCHE: f64 = 2.0;
+
+/// Onglet au début (ou à la fin) d'un profilé sur face droite : extrémité, au même
+/// endroit et à la même altitude, d'un autre profilé de même nature (relief ou creux) sur
+/// face droite. Point de jonction et normale du plan vertical bissecteur ; None : aucun,
+/// ou angle trop aigu (moins de ~23° entre les deux profilés).
+fn onglet(p: &Projet, m: &Modenature, creux: bool, fin: bool) -> Option<(DVec2, DVec2)> {
+    let (a, b, z) = p.bouts_modenature(m)?;
+    // directions qui s'éloignent de la jonction
+    let (pt, d) = if fin { (b, (a - b).try_normalize()?) } else { (a, (b - a).try_normalize()?) };
+    let meme = |o: &&Modenature| o.id != m.id && p.type_modenature(&o.type_modenature).is_some_and(|t| t.creux == creux);
+    p.modenatures.iter().filter(meme).find_map(|o| {
+        let (oa, ob, oz) = p.bouts_modenature(o)?;
+        if (oz - z).abs() > TOUCHE { return None; }
+        let autre = if oa.distance(pt) <= TOUCHE { ob - oa } else if ob.distance(pt) <= TOUCHE { oa - ob } else { return None };
+        let plan = d - autre.try_normalize()?;
+        if plan.length() < 1e-3 { return None; }
+        let plan = plan.normalize();
+        (d.dot(plan).abs() >= 0.2).then_some((pt, plan))
+    })
 }
 
 fn axe_angle(axe: &Axe) -> f64 {

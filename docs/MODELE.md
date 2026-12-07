@@ -175,7 +175,11 @@ soubassement en relief ; engravure en creux). Type : `nom`, `creux`, `profil`
 Occurrence : `mur` (mur indépendant ou assemblage), `type_modenature`, `interieur`
 (face de la dernière couche, sinon de la première), `hauteur` de l'origine de la
 section depuis la base (ou depuis le haut si `depuis_haut`), `debut` et `fin` le long
-de la face (absents : bouts du mur). Section : `x` perpendiculaire à la face (vers
+de la face (absents : bouts du mur ; sur une face droite, négatif ou au-delà de la
+longueur : prolongé hors du mur ; sur une face courbe, borné au mur). Deux profilés de
+même nature (relief ou creux) sur faces droites dont une extrémité coïncide en plan et
+en altitude (à 2 mm près) sont coupés en onglet sur le plan vertical bissecteur, sans
+retrait à cette extrémité (angle de moins de ~23° : coupe droite). Section : `x` perpendiculaire à la face (vers
 l'extérieur pour un relief, dans le mur pour un creux), `y` vers le haut. Un relief est
 un élément à part (`IfcBuildingElementProxy` à l'export) ; un creux est retiré du volume
 des couches qu'il traverse. Ajout compatible (champs facultatifs).

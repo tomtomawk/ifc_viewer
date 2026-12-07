@@ -83,17 +83,62 @@ fn extremites_par_poignees() {
     let e = p.type_mur(&p.murs[0].type_mur).unwrap().epaisseur() / 2.0;
     assert_eq!((a, b), ([0.0, e], [4000.0, e]));
     assert!((z - 1000.0).abs() < 1e-9);
-    // point hors de la face : projeté ; la fin au bout du mur retire la borne
+    // point hors de la face : projeté ; la fin au bout du mur retire la borne ; au-delà
+    // du mur, le profilé se prolonge
     let m = p.modenature_avec_extremite("m", true, [2500.0, 800.0]).unwrap();
     assert_eq!((m.debut, m.fin), (None, Some(2500.0)));
-    let m = p.modenature_avec_extremite("m", false, [-300.0, 0.0]).unwrap();
-    assert_eq!(m.debut, None);
-    let m = p.modenature_avec_extremite("m", true, [9000.0, 0.0]).unwrap();
+    let m = p.modenature_avec_extremite("m", true, [4000.3, 0.0]).unwrap();
     assert_eq!(m.fin, None);
+    let m = p.modenature_avec_extremite("m", false, [-300.0, 0.0]).unwrap();
+    assert_eq!(m.debut, Some(-300.0));
+    let m = p.modenature_avec_extremite("m", true, [9000.0, 0.0]).unwrap();
+    assert_eq!(m.fin, Some(9000.0));
+    p.modenatures[0].debut = Some(-500.0);
+    let s = solide(&p, &p.modenatures[0]).unwrap();
+    assert!((crate::volumes::geometrie::volume(&s) - 4500.0 * 200.0 * 50.0).abs() < 1e-3);
+    assert!((boite(&s).0.x + 500.0).abs() < 1e-6);
+    p.modenatures[0].debut = None;
     p.modenatures[0].fin = Some(2500.0);
     assert!(p.modenature_avec_extremite("m", false, [3000.0, 0.0]).is_err(), "début après la fin");
     // face courbe : pas de poignées
     let (mut q, id) = projet(false, Axe::Arc { debut: [0.0, 0.0], centre: [2000.0, 0.0], fin: [4000.0, 0.0], direct: true });
     q.modenatures.push(Modenature { id: "m".into(), nom: "Bandeau".into(), mur: id, type_modenature: "bandeau".into(), interieur: false, hauteur: 1000.0, depuis_haut: false, debut: None, fin: None });
     assert!(q.ligne_modenature("m").is_none());
+}
+
+#[test]
+fn onglet_quand_les_extremites_se_touchent() {
+    let (mut p, a) = projet(false, droit());
+    let rdc = p.niveaux[0].id.clone();
+    let t = p.murs[0].type_mur.clone();
+    let prm = ParametresMur { hauteur: 2700.0, implantation: Implantation::Axe, niveau: Some(rdc), type_mur: Some(t), ..Default::default() };
+    let b = p.ajouter_mur_axe(Axe::Droit { debut: [4000.0, 0.0], fin: [4000.0, 4000.0] }, &prm).unwrap();
+    let e = p.type_mur(&p.murs[0].type_mur).unwrap().epaisseur() / 2.0;
+    let bandeau = |id: &str, mur: &str| Modenature { id: id.into(), nom: "Bandeau".into(), mur: mur.into(), type_modenature: "bandeau".into(), interieur: false, hauteur: 1000.0, depuis_haut: false, debut: None, fin: None };
+    p.modenatures.push(bandeau("a", &a));
+    p.modenatures.push(bandeau("b", &b));
+    p.types_modenatures[0].retrait = 100.0;
+    // faces extérieures (à gauche des axes) : angle rentrant au point c ; la fin de a et
+    // le début de b y sont portés par leurs poignées
+    let c = [4000.0 - e, e];
+    p.modenatures[0] = p.modenature_avec_extremite("a", true, c).unwrap();
+    p.modenatures[1] = p.modenature_avec_extremite("b", false, c).unwrap();
+    p.verifier().unwrap();
+    let (w, h, l) = (50.0, 200.0, 4000.0 - e);
+    let v = |p: &Projet, id: &str| crate::volumes::geometrie::volume(&solide(p, p.modenatures.iter().find(|m| m.id == id).unwrap()).unwrap());
+    // onglet à 45° sans retrait à la jonction, retrait de 100 à l'autre bout
+    assert!((v(&p, "a") - h * (w * (l - 100.0) - w * w / 2.0)).abs() < 1e-3, "{}", v(&p, "a"));
+    assert!((v(&p, "b") - h * (w * (l - 100.0) - w * w / 2.0)).abs() < 1e-3, "{}", v(&p, "b"));
+    let (lo, hi) = boite(&solide(&p, &p.modenatures[0]).unwrap());
+    assert!((lo.x - 100.0).abs() < 1e-6 && (hi.x - c[0]).abs() < 1e-6, "{lo} {hi}");
+    // faces intérieures : angle saillant en (4000 + e, -e)
+    let c = [4000.0 + e, -e];
+    for (i, id) in ["a", "b"].into_iter().enumerate() {
+        p.modenatures[i].interieur = true;
+        p.modenatures[i] = p.modenature_avec_extremite(id, i == 0, c).unwrap();
+    }
+    for id in ["a", "b"] { assert!((v(&p, id) - h * (w * (4000.0 + e - 100.0) + w * w / 2.0)).abs() < 1e-3, "{}", v(&p, id)); }
+    // écartés, ou à une autre hauteur : coupe droite
+    p.modenatures[1].hauteur = 1500.0;
+    assert!((v(&p, "a") - h * w * (4000.0 + e - 200.0)).abs() < 1e-3);
 }
