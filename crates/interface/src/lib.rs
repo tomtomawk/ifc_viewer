@@ -797,7 +797,7 @@ impl Application {
                 alertes.extend(alerte);
                 modele::unite::definir_unite(o.unite);
                 commandes::historique::definir_limite_memoire(o.historique_mo as usize);
-                o.theme_interface.appliquer(&cc.egui_ctx);
+                o.theme_interface.appliquer(&cc.egui_ctx); crate::socle::clics::regler(&cc.egui_ctx);
                 // gabarit choisi : lu au démarrage, défaut s'il est illisible
                 if let Some(c) = &o.gabarit {
                     match modele::gabarit::Gabarit::charger(c) {
