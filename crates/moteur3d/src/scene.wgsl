@@ -10,8 +10,12 @@
 // décalage) en mm, couche < 0 : aucune)
 @group(1) @binding(4) var t_apparences: texture_2d_array<f32>;
 @group(1) @binding(5) var s_apparences: sampler;
-@group(1) @binding(6) var<uniform> apparences: array<vec4f, 704>;
-const MAX_APPARENCES: i32 = 32;
+@group(1) @binding(6) var<storage, read> apparences: array<vec4f>;
+
+// rang valide dans la table des apparences (22 vec4 par apparence, sans limite de nombre)
+fn rang_valide(rang: i32) -> bool {
+    return rang >= 0 && rang < i32(arrayLength(&apparences) / 22u);
+}
 // ciel physique : vue du ciel depuis le sol (voir `rendu::ciel`)
 @group(1) @binding(7) var t_ciel: texture_2d<f32>;
 @group(1) @binding(8) var s_ciel: sampler;
@@ -28,6 +32,8 @@ struct Sommet {
     @location(4) rendu: vec4f,
     @location(5) motif: vec4f,
     @location(10) placement: vec4f,
+    // rang d'apparence + 1 (0 : aucune)
+    @location(11) rang: u32,
 }
 
 struct Varie {
@@ -43,6 +49,7 @@ struct Varie {
     // trait : point du segment (centre de la bande) au même endroit, repère de découpe
     @location(7) centre: vec4f,
     @location(8) @interpolate(flat) placement: vec4f,
+    @location(9) @interpolate(flat) rang: i32,
 }
 
 fn uv_place(uv: vec2f, p: vec4f) -> vec2f {
@@ -113,6 +120,7 @@ fn vs_main(s: Sommet) -> Varie {
     o.rendu = s.rendu;
     o.motif = s.motif;
     o.placement = s.placement;
+    o.rang = i32(s.rang) - 1;
     o.n = s.normale.xyz;
     // annotations (4ᵉ composante de la normale) : ni découpées ni blanchies en mode dessin
     o.annot = select(0u, 1u, s.normale.w > 0.5);
@@ -152,6 +160,7 @@ fn vs_main(s: Sommet) -> Varie {
 @vertex
 fn vs_trait(s: Segment, @builtin(vertex_index) i: u32) -> Varie {
     var o: Varie;
+    o.rang = -1;
     let annot = s.normale_a.w > 0.5;
     o.annot = select(0u, 1u, annot);
     o.n = s.normale_a.xyz;
@@ -233,10 +242,10 @@ struct VarieHerbe {
 @vertex
 fn vs_herbe(s: Sommet, @builtin(instance_index) i: u32) -> VarieHerbe {
     var o: VarieHerbe;
-    let rang = i32(s.rendu.a * 255.0 + 0.5) - 128;
+    let rang = i32(s.rang) - 1;
     o.rang = rang;
     var h = 0.0;
-    if rang >= 0 && rang < MAX_APPARENCES {
+    if rang_valide(rang) {
         h = apparences[rang * 22 + 2].y * 0.001;
     }
     let f = (f32(i) + 1.0) / f32(COUCHES_HERBE);
@@ -427,6 +436,7 @@ fn vs_ombre_decoupe(s: Sommet) -> Varie {
     o.n = s.normale.xyz;
     o.rendu = s.rendu;
     o.placement = s.placement;
+    o.rang = i32(s.rang) - 1;
     o.clip = passe.mvp * vec4f(s.pos, 1.0);
     return o;
 }
@@ -439,8 +449,8 @@ fn fs_ombre_decoupe(e: Varie) {
     let uv = uv_place(uvm, e.placement) * 1000.0;
     let dx = dpdx(uv);
     let dy = dpdy(uv);
-    let rang = i32(e.rendu.a * 255.0 + 0.5) - 128;
-    if rang >= 0 && rang < MAX_APPARENCES {
+    let rang = e.rang;
+    if rang_valide(rang) {
         let k = rang * 22;
         if a_carte(k, 7) && mix(1.0, carte(k, 7, uv, dx, dy).r, intensite(k, 7)) < seuil_decoupe(k, 7, dx, dy) {
             discard;
@@ -1140,15 +1150,15 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
         li = lumiere();
     }
     var eclairement = vec3f(1.0);
-    // apparence du matériau (rang codé dans l'alpha de la couleur de rendu : 128 + rang)
+    // apparence du matériau (rang porté par le sommet)
     var app = false;
     var fx: Effet;
     if materiaux {
         if e.rendu.a > 0.5 {
             base = e.rendu.rgb;
         }
-        let rang = i32(e.rendu.a * 255.0 + 0.5) - 128;
-        if e.annot == 0u && rang >= 0 && rang < MAX_APPARENCES {
+        let rang = e.rang;
+        if e.annot == 0u && rang_valide(rang) {
             app = true;
             if courbe {
                 fx = effet_courbe(rang, e.pos, dpx, dpy, n0, n, base, vd);

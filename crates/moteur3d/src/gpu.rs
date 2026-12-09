@@ -9,11 +9,17 @@ use crate::profondeur::{self, COMPARAISON_INVERSEE, LOIN_INVERSE};
 use crate::apparences::{self, COTE_TEXTURE};
 use crate::profondeur_faces::{self, CopieProfondeur};
 use glam::{Mat4, Vec3, Vec4};
-use noyau::constantes::MAX_APPARENCES;
 use std::sync::Arc;
 
 /// Couches d'images des apparences (nombre maximal).
 const MAX_COUCHES: usize = 64;
+/// Réglages d'une apparence dans le tampon des apparences (`vec4`).
+const REGLAGES_APPARENCE: usize = 22;
+/// Tampon des motifs : motif (4 octets), placement (4 × f32), rang d'apparence + 1 (u32,
+/// 0 : aucune, ainsi un tampon à zéro n'en porte pas).
+const OCTETS_MOTIF: usize = 24;
+/// Rang d'un sommet sans apparence.
+pub const SANS_APPARENCE: u32 = u32::MAX;
 
 /// Uniformes communes aux shaders (même disposition que `Globales` côté Rust).
 const COMMUN: &str = include_str!("commun.wgsl");
@@ -213,7 +219,7 @@ pub struct Renderer {
     pipeline_prepasse: wgpu::RenderPipeline,
     ebo_herbe: wgpu::Buffer,
     n_herbe: u32,
-    rangs_sommets: Vec<u8>,
+    rangs_sommets: Vec<u32>,
     herbe_rangs: Vec<bool>,
     /// Ombres et profondeur par style (sans la géométrie de l'autre style) ; surfaces
     /// découpées (feuillage) à part, avec leur pipeline ; style des sommets (motif),
@@ -436,7 +442,7 @@ impl Renderer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 6,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: wgpu::BufferSize::new((MAX_APPARENCES * 22 * 16) as u64) },
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: wgpu::BufferSize::new(REGLAGES_APPARENCE as u64 * 16) },
                     count: None,
                 },
             ],
@@ -454,13 +460,13 @@ impl Renderer {
 
         let attributs_sommet = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4, 3 => Uint32];
         let attribut_rendu = wgpu::vertex_attr_array![4 => Unorm8x4];
-        let attribut_motif = wgpu::vertex_attr_array![5 => Unorm8x4, 10 => Float32x4];
+        let attribut_motif = wgpu::vertex_attr_array![5 => Unorm8x4, 10 => Float32x4, 11 => Uint32];
         let attribut_position = wgpu::vertex_attr_array![0 => Float32x3];
         let pas_sommet = size_of::<Vertex>() as u64;
         let tampons_scene = [
             Some(wgpu::VertexBufferLayout { array_stride: pas_sommet, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributs_sommet }),
             Some(wgpu::VertexBufferLayout { array_stride: 4, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attribut_rendu }),
-            Some(wgpu::VertexBufferLayout { array_stride: 20, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attribut_motif }),
+            Some(wgpu::VertexBufferLayout { array_stride: OCTETS_MOTIF as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attribut_motif }),
         ];
         let tampons_profondeur = [Some(wgpu::VertexBufferLayout { array_stride: pas_sommet, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attribut_position })];
 
@@ -634,7 +640,7 @@ impl Renderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        let uniformes_apparences = Self::tampon(&device, "apparences", &vec![0u8; MAX_APPARENCES * 22 * 16], wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        let uniformes_apparences = Self::tampon(&device, "apparences", &[0u8; REGLAGES_APPARENCE * 16], wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         let vue_apparences = apparences::couches_images(&device, &rs.queue, &[]);
         let ciel = crate::ciel::Ciel::nouveau(&device);
         let echantillonneur_ciel = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -837,11 +843,12 @@ impl Renderer {
             self.tuiles = motifs.iter().map(|m| m.tuile.clone()).collect();
         }
         use modele::CarteTexture;
-        let mut u = vec![[0.0f32; 4]; MAX_APPARENCES * 22];
+        // une apparence au moins : le tampon lié ne peut pas être vide
+        let mut u = vec![[0.0f32; 4]; apparences.len().max(1) * REGLAGES_APPARENCE];
         let mut couches: Vec<(String, Option<std::time::SystemTime>)> = Vec::new();
         let mut images: Vec<Arc<Vec<Vec<u8>>>> = Vec::new();
-        for (r, a) in apparences.iter().take(MAX_APPARENCES).enumerate() {
-            let k = r * 22;
+        for (r, a) in apparences.iter().enumerate() {
+            let k = r * REGLAGES_APPARENCE;
             let [tr, tg, tb] = a.teinte.unwrap_or([255; 3]).map(|c| c as f32 / 255.0);
             u[k] = [tr, tg, tb, a.rugosite];
             u[k + 1] = [a.metallique, a.transparence, a.emission, if a.teinte.is_some() { 1.0 } else { 0.0 }];
@@ -865,9 +872,13 @@ impl Renderer {
                 u[k + 4 + 2 * j] = [t.largeur as f32, t.hauteur as f32, t.decalage[0] as f32, t.decalage[1] as f32];
             }
         }
-        self.queue.write_buffer(&self.uniformes_apparences, 0, as_bytes(&u));
-        self.herbe_rangs = apparences.iter().take(MAX_APPARENCES).map(|a| a.herbe > 0.0).collect();
-        self.decoupe_rangs = apparences.iter().take(MAX_APPARENCES).map(|a| a.textures.contains_key(&CarteTexture::Decoupe)).collect();
+        if size_of_val(u.as_slice()) as u64 > self.uniformes_apparences.size() {
+            self.uniformes_apparences = Self::tampon(&self.device, "apparences", as_bytes(&u), wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        } else {
+            self.queue.write_buffer(&self.uniformes_apparences, 0, as_bytes(&u));
+        }
+        self.herbe_rangs = apparences.iter().map(|a| a.herbe > 0.0).collect();
+        self.decoupe_rangs = apparences.iter().map(|a| a.textures.contains_key(&CarteTexture::Decoupe)).collect();
         self.refaire_herbe();
         if couches != self.couches_apparences {
             self.vue_apparences = apparences::couches_images(&self.device, &self.queue, &images);
@@ -892,15 +903,24 @@ impl Renderer {
         false
     }
 
+    /// Rang d'apparence de chaque sommet lu dans l'alpha de sa couleur de rendu
+    /// (128 + rang, `noyau::constantes::MAX_APPARENCES` au plus).
     pub fn upload_vertices(&mut self, v: &[Vertex], rendu: &[[u8; 4]], motifs: &[[u8; 4]], placements: &[[f32; 4]]) {
+        let rangs: Vec<u32> = rendu.iter().map(|c| if (128..255).contains(&c[3]) { u32::from(c[3] - 128) } else { SANS_APPARENCE }).collect();
+        self.upload_sommets(v, rendu, &rangs, motifs, placements);
+    }
+
+    /// Sommets avec un rang d'apparence explicite par sommet (`SANS_APPARENCE` : aucune),
+    /// sans limite de nombre ; l'alpha des couleurs de rendu n'est alors pas lu.
+    pub fn upload_sommets(&mut self, v: &[Vertex], rendu: &[[u8; 4]], rangs: &[u32], motifs: &[[u8; 4]], placements: &[[f32; 4]]) {
         self.affichages.iter_mut().for_each(|a| a.image = None);
-        let (v, rendu, motifs) = if self.tient("Volumes 3D", size_of_val(v).max(20 * motifs.len())) { (v, rendu, motifs) } else { (&[][..], &[][..], &[][..]) };
-        self.rangs_sommets = rendu.iter().map(|c| if (128..255).contains(&c[3]) { c[3] - 128 } else { 255 }).collect();
+        let (v, rendu, motifs, rangs) = if self.tient("Volumes 3D", size_of_val(v).max(OCTETS_MOTIF * motifs.len().max(rangs.len()))) { (v, rendu, motifs, rangs) } else { (&[][..], &[][..], &[][..], &[][..]) };
+        self.rangs_sommets = rangs.to_vec();
         self.style_sommets = motifs.iter().map(|m| if m[0] == 0 { m[3] } else { 0 }).collect();
         let usage = wgpu::BufferUsages::VERTEX;
         self.sommets = Self::tampon(&self.device, "sommets", as_bytes(v), usage);
         self.rendu = Self::tampon(&self.device, "couleurs de rendu", as_bytes(rendu), usage);
-        let donnees = crate::placement_surface::sommets(motifs, placements);
+        let donnees = crate::placement_surface::sommets(motifs, placements, rangs);
         self.motifs = Self::tampon(&self.device, "motifs", as_bytes(&donnees), usage);
         self.sommets_cpu = v.to_vec();
         self.n_opaque = 0;
@@ -950,7 +970,7 @@ impl Renderer {
     /// Triangles opaques dont le matériau porte de l'herbe (rang d'apparence du premier
     /// sommet).
     fn refaire_herbe(&mut self) {
-        let rang = |i: u32| self.rangs_sommets.get(i as usize).copied().unwrap_or(255) as usize;
+        let rang = |i: u32| self.rangs_sommets.get(i as usize).copied().unwrap_or(SANS_APPARENCE) as usize;
         let herbe = |i: u32| self.herbe_rangs.get(rang(i)).copied().unwrap_or(false);
         let decoupe = |i: u32| self.decoupe_rangs.get(rang(i)).copied().unwrap_or(false);
         let style = |i: u32| self.style_sommets.get(i as usize).copied().unwrap_or(0);
@@ -987,7 +1007,7 @@ impl Renderer {
         self.affichages.iter_mut().for_each(|a| a.image = None);
         let tout: Vec<Vertex> = tris.iter().chain(traits).copied().collect();
         self.sommets_coupe = Self::tampon(&self.device, "coupe", as_bytes(&tout), wgpu::BufferUsages::VERTEX);
-        self.nul_coupe = Self::tampon(&self.device, "coupe sans rendu", &vec![0u8; 20 * tout.len()], wgpu::BufferUsages::VERTEX);
+        self.nul_coupe = Self::tampon(&self.device, "coupe sans rendu", &vec![0u8; OCTETS_MOTIF * tout.len()], wgpu::BufferUsages::VERTEX);
         self.n_coupe = [tris.len() as u32, traits.len() as u32];
     }
 
@@ -1455,18 +1475,6 @@ mod tests {
         let source = format!("{}{}", super::COMMUN, super::AO);
         let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
-    }
-
-    /// `MAX_APPARENCES` du shader de la scène égale `noyau::constantes::MAX_APPARENCES`
-    /// (taille du tampon des apparences côté CPU).
-    #[test]
-    fn max_apparences_du_shader_egal_a_noyau() {
-        let ligne = super::SCENE
-            .lines()
-            .find(|l| l.trim_start().starts_with("const MAX_APPARENCES"))
-            .expect("const MAX_APPARENCES absente de scene.wgsl");
-        let valeur: usize = ligne.split('=').nth(1).and_then(|v| v.trim().trim_end_matches(';').trim().parse().ok()).unwrap_or_else(|| panic!("valeur illisible : {ligne}"));
-        assert_eq!(valeur, noyau::constantes::MAX_APPARENCES, "scene.wgsl et noyau::constantes::MAX_APPARENCES diffèrent");
     }
 
     /// Le shader de la scène (avec les apparences) se lit et se valide.
