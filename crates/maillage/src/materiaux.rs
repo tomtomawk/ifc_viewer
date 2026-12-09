@@ -20,7 +20,8 @@ pub(crate) fn opacite(m: Option<&modele::Materiau>, mut c: [f32; 4]) -> [f32; 4]
 
 /// Couleur de rendu d'un matériau (style Réaliste). Un matériau dont l'apparence est
 /// réglée y porte son rang dans la table des apparences, codé dans l'alpha (128 + rang,
-/// au-delà de 1 : voir `assemble_avec`) ; sa couleur est alors la teinte de l'apparence.
+/// sans limite ; au-delà de 1 : voir `assemble_avec`, qui en tire le rang des sommets) ;
+/// sa couleur est alors la teinte de l'apparence.
 pub(crate) fn rendu_materiau(m: &modele::Materiau, couleur: [f32; 4], table: &mut Vec<(String, modele::Apparence)>) -> [f32; 4] {
     if m.apparence.est_defaut() {
         return couleur;
@@ -32,9 +33,6 @@ pub(crate) fn rendu_materiau(m: &modele::Materiau, couleur: [f32; 4], table: &mu
             table.len() - 1
         }
     };
-    if rang >= noyau::constantes::MAX_APPARENCES {
-        return couleur;
-    }
     let [r, g, b] = m.apparence.teinte.unwrap_or(m.couleur).map(|c| c as f32 / 255.0);
     [r, g, b, 128.0 + rang as f32]
 }

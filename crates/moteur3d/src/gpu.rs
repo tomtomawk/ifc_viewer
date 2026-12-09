@@ -19,7 +19,7 @@ const REGLAGES_APPARENCE: usize = 22;
 /// 0 : aucune, ainsi un tampon à zéro n'en porte pas).
 const OCTETS_MOTIF: usize = 24;
 /// Rang d'un sommet sans apparence.
-pub const SANS_APPARENCE: u32 = u32::MAX;
+pub const SANS_APPARENCE: u32 = noyau::constantes::SANS_APPARENCE;
 
 /// Uniformes communes aux shaders (même disposition que `Globales` côté Rust).
 const COMMUN: &str = include_str!("commun.wgsl");

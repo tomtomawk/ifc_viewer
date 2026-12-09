@@ -160,10 +160,11 @@ impl Application {
     }
 }
 
+/// Contours (mm) et croquis des contours courbes.
+type ContoursEtCroquis = (Vec<Vec<[f64; 2]>>, Vec<CroquisContour>);
+
 impl EtatDessin2D {
-    pub(super) fn croquis_horizontaux(
-        &self,
-    ) -> Result<(Vec<Vec<[f64; 2]>>, Vec<CroquisContour>), String> {
+    pub(super) fn croquis_horizontaux(&self) -> Result<ContoursEtCroquis, String> {
         if !self.courbures.iter().flatten().any(|&k| k.abs() >= 1e-9) {
             return Ok((self.dalle.clone(), Vec::new()));
         }

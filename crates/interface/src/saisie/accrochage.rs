@@ -102,25 +102,6 @@ pub(crate) fn marqueur(painter: &egui::Painter, q: egui::Pos2, acc: AccrocheMur)
     peindre_marqueur(painter, q, commun);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn extremite_prioritaire_et_contraintes() {
-        let q = egui::pos2(100.0, 100.0);
-        let c = [([0.0, 0.0], egui::pos2(103.0, 100.0), AccrocheMur::Milieu), ([1.0, 0.0], egui::pos2(103.2, 100.0), AccrocheMur::Extremite), ([2.0, 0.0], egui::pos2(200.0, 100.0), AccrocheMur::Extremite)];
-        assert_eq!(meilleur(q, c), Some(([1.0, 0.0], AccrocheMur::Extremite)));
-        assert_eq!(meilleur(q, [([0.0, 0.0], egui::pos2(150.0, 100.0), AccrocheMur::Extremite)]), None);
-        assert_eq!(contraindre([0.0, 0.0], [1004.0, 230.0], 0.0, true, 10.0), Some(([1000.0, 0.0], AccrocheMur::Orthogonal)));
-        let (p, a) = contraindre([0.0, 0.0], [1000.0, 1010.0], 0.0, false, 10.0).unwrap();
-        assert_eq!(a, AccrocheMur::Angle(45.0));
-        assert!((p[0] - p[1]).abs() < 1e-9);
-        // point libre : longueur ronde depuis un départ quelconque
-        let q = longueur_ronde([3.7, 12.2], [1203.0, 912.0], 10.0);
-        assert!(((q[0] - 3.7).hypot(q[1] - 12.2) - 1500.0).abs() < 1e-9);
-    }
-}
-
 impl Application {
     /// Point de tracé sous le curseur sur le plan horizontal `altitude` (mm), et son
     /// accrochage aux points et segments du dessin de la vue, à dix pixels près ; puis
@@ -264,5 +245,24 @@ impl Application {
         if let Some(c) = crate::saisie::accrochage::contraindre(a, point, self.angle_axes_plan(), orthogonal, 10.0) { return Some(c); }
         // direction libre : la longueur depuis le départ tombe au centimètre
         Some((crate::saisie::accrochage::longueur_ronde(a, [p.x, p.y], 10.0), accroche))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn extremite_prioritaire_et_contraintes() {
+        let q = egui::pos2(100.0, 100.0);
+        let c = [([0.0, 0.0], egui::pos2(103.0, 100.0), AccrocheMur::Milieu), ([1.0, 0.0], egui::pos2(103.2, 100.0), AccrocheMur::Extremite), ([2.0, 0.0], egui::pos2(200.0, 100.0), AccrocheMur::Extremite)];
+        assert_eq!(meilleur(q, c), Some(([1.0, 0.0], AccrocheMur::Extremite)));
+        assert_eq!(meilleur(q, [([0.0, 0.0], egui::pos2(150.0, 100.0), AccrocheMur::Extremite)]), None);
+        assert_eq!(contraindre([0.0, 0.0], [1004.0, 230.0], 0.0, true, 10.0), Some(([1000.0, 0.0], AccrocheMur::Orthogonal)));
+        let (p, a) = contraindre([0.0, 0.0], [1000.0, 1010.0], 0.0, false, 10.0).unwrap();
+        assert_eq!(a, AccrocheMur::Angle(45.0));
+        assert!((p[0] - p[1]).abs() < 1e-9);
+        // point libre : longueur ronde depuis un départ quelconque
+        let q = longueur_ronde([3.7, 12.2], [1203.0, 912.0], 10.0);
+        assert!(((q[0] - 3.7).hypot(q[1] - 12.2) - 1500.0).abs() < 1e-9);
     }
 }

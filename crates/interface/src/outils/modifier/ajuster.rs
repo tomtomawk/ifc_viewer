@@ -48,6 +48,7 @@ fn cle_ligne(l: Option<[[f64; 2]; 2]>) -> Option<[[u64; 2]; 2]> {
     l.map(|l| l.map(|p| p.map(f64::to_bits)))
 }
 
+#[allow(clippy::too_many_arguments)] // aperçu : état complet de l'outil en entrée
 fn preparer(
     p: &Projet,
     id: &str,

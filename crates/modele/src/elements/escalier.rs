@@ -30,6 +30,11 @@ pub enum SousFace {
     Lissee,
 }
 
+/// Nombre de marches, ligne de foulée, rives gauche et droite.
+type FouleeEtRives = (usize, Vec<DVec2>, Vec<DVec2>, Vec<DVec2>);
+/// Contour d'une marche, altitude, palier.
+type MarcheCalculee = (Vec<DVec2>, f64, bool);
+
 impl SousFace {
     pub const CHOIX: [Self; 2] = [Self::Crantee, Self::Lissee];
 
@@ -303,7 +308,7 @@ impl Escalier {
     }
 
     /// Marches balancées de part et d'autre des tournants, ligne de foulée, rives gauche et droite.
-    fn foulee_et_rives(&self) -> Result<(usize, Vec<DVec2>, Vec<DVec2>, Vec<DVec2>), String> {
+    fn foulee_et_rives(&self) -> Result<FouleeEtRives, String> {
         let balance = self.balance.ok_or("L'escalier n'est pas balancé.")?;
         let trace: Vec<DVec2> = self.ligne_de_foulee().into_iter().map(pt).collect();
         let rive = |s: f64| decaler_polyligne(&self.trace, s * self.largeur / 2.0).into_iter().map(pt).collect::<Vec<_>>();
@@ -409,7 +414,7 @@ impl Escalier {
     }
 
     /// Caractéristiques et marches : contour, altitude du dessus, palier.
-    pub(super) fn marches_calculees(&self, p: &Projet) -> Result<(CalculEscalier, Vec<(Vec<DVec2>, f64, bool)>), String> {
+    pub(super) fn marches_calculees(&self, p: &Projet) -> Result<(CalculEscalier, Vec<MarcheCalculee>), String> {
         let c = self.calcul(p)?;
         let (marches, _) = self.marches(&c)?;
         Ok((c, marches.into_iter().map(|m| (m.contour, m.z, m.arrivee.is_none())).collect()))

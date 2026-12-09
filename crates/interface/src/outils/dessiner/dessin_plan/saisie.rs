@@ -534,13 +534,13 @@ impl Application {
                 return;
             }
             self.status = "Contour modifié — Ctrl+S pour enregistrer.".into();
-        } else if surface && valider {
-            if let (false, Some(parametres)) = (self.dessin2d.dalle.is_empty(), self.ruban_edition.dalle_active())
-                && let Err(e) = self.dessin2d.croquis_horizontaux().and_then(|(contours, croquis)| self.creer_dalle_contours(&contours, &parametres, croquis))
-            {
-                self.dessin2d.message = Some(e);
-                return;
-            }
+        } else if surface
+            && valider
+            && let (false, Some(parametres)) = (self.dessin2d.dalle.is_empty(), self.ruban_edition.dalle_active())
+            && let Err(e) = self.dessin2d.croquis_horizontaux().and_then(|(contours, croquis)| self.creer_dalle_contours(&contours, &parametres, croquis))
+        {
+            self.dessin2d.message = Some(e);
+            return;
         }
         self.dessin2d.vider_contours();
         self.reinitialiser_terrain();

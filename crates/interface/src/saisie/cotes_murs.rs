@@ -67,16 +67,16 @@ fn distances_paralleles<T: Copy>(
         {
             continue;
         }
-        for cote in 0..2 {
+        for (cote, resultat) in resultats.iter_mut().enumerate() {
             let faces = [mur.faces[cote], autre.faces[1 - cote]];
             let signe = if cote == 0 { -1.0 } else { 1.0 };
             let ecart = (faces[1] - faces[0]) * signe;
             if ecart > 0.1
-                && resultats[cote]
+                && resultat
                     .as_ref()
                     .is_none_or(|(_, mesure)| ecart < (mesure.faces[1] - mesure.faces[0]).abs())
             {
-                resultats[cote] = Some((
+                *resultat = Some((
                     id,
                     Mesure {
                         abscisse: debut + (fin - debut) * 0.35,

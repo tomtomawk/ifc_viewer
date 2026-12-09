@@ -85,6 +85,8 @@ pub fn assemble_avec(model: IfcModel, geoms: Vec<ProductGeom>, file_name: String
     let mut aretes: Vec<Vertex> = Vec::new();
     // couleurs de rendu des sommets opaques et transparents (alpha 0 : aucune)
     let (mut rendu_o, mut rendu_t): (Vec<[u8; 4]>, Vec<[u8; 4]>) = (Vec::new(), Vec::new());
+    // rangs d'apparence des sommets opaques et transparents (SANS_APPARENCE : aucune)
+    let (mut rangs_o, mut rangs_t): (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
     // motifs de surface des sommets opaques et transparents (motif 0 : aucun)
     let (mut motifs_o, mut motifs_t): (Vec<[u8; 4]>, Vec<[u8; 4]>) = (Vec::new(), Vec::new());
     // masques de visibilité (niveau de détail, type de vue) des sommets de chaque tampon
@@ -135,14 +137,16 @@ pub fn assemble_avec(model: IfcModel, geoms: Vec<ProductGeom>, file_name: String
         let mut mx = Vec3::splat(f32::MIN);
         for (k, p) in g.parts.iter().enumerate() {
             let color = p.color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-            // alpha au-delà de 1 : rang d'apparence codé (128 + rang), sinon 255
-            let rendu = g.rendu.get(k).copied().flatten().map_or([0; 4], |c| {
+            // alpha au-delà de 1 : rang d'apparence codé (128 + rang, sans limite)
+            let source = g.rendu.get(k).copied().flatten();
+            let rendu = source.map_or([0; 4], |c| {
                 let [r, v, b] = [c[0], c[1], c[2]].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-                [r, v, b, if c[3] > 1.5 { c[3].clamp(128.0, 254.0) as u8 } else { 255 }]
+                [r, v, b, 255]
             });
+            let rang = source.filter(|c| c[3] > 1.5).map_or(noyau::constantes::SANS_APPARENCE, |c| (c[3] - 128.0).round().max(0.0) as u32);
             let motif = g.motifs.get(k).copied().flatten().unwrap_or([0; 4]);
             let m = masque(g, k);
-            let (dst, dst_r, dst_m, dst_v) = if p.color[3] < 0.99 { (&mut transp, &mut rendu_t, &mut motifs_t, &mut vis_t) } else { (&mut opaque, &mut rendu_o, &mut motifs_o, &mut vis_o) };
+            let (dst, dst_r, dst_m, dst_v, dst_a) = if p.color[3] < 0.99 { (&mut transp, &mut rendu_t, &mut motifs_t, &mut vis_t, &mut rangs_t) } else { (&mut opaque, &mut rendu_o, &mut motifs_o, &mut vis_o, &mut rangs_o) };
             for t in &p.tris {
                 let n = (t[1] - t[0]).cross(t[2] - t[0]);
                 let len = n.length();
@@ -157,6 +161,7 @@ pub fn assemble_avec(model: IfcModel, geoms: Vec<ProductGeom>, file_name: String
                     mx = mx.max(p);
                     dst.push(Vertex { pos: p.to_array(), normal, color, obj });
                     dst_r.push(rendu);
+                    dst_a.push(rang);
                     dst_m.push(motif);
                     dst_v.push(m);
                 }
@@ -227,6 +232,8 @@ pub fn assemble_avec(model: IfcModel, geoms: Vec<ProductGeom>, file_name: String
     }
     rendu_o.extend(rendu_t);
     rendu_o.resize(rendu_o.len() + lignes.len() + aretes.len(), [0; 4]);
+    rangs_o.extend(rangs_t);
+    rangs_o.resize(rendu_o.len(), noyau::constantes::SANS_APPARENCE);
     motifs_o.extend(motifs_t);
     motifs_o.resize(rendu_o.len(), [0; 4]);
     opaque.extend(transp);
@@ -258,6 +265,7 @@ pub fn assemble_avec(model: IfcModel, geoms: Vec<ProductGeom>, file_name: String
         model,
         vertices,
         couleurs_rendu,
+        rangs_apparence: rangs_o,
         motifs_surface,
         placements_surface: Vec::new(),
         definitions_surface: Vec::new(),
@@ -280,5 +288,34 @@ pub fn assemble_avec(model: IfcModel, geoms: Vec<ProductGeom>, file_name: String
         couches_coupe_elevees: IdMap::default(),
         traits_coupe: IdMap::default(),
         traits_vus: IdMap::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests_rangs_apparence {
+    use super::*;
+    use crate::ifc::geom::Part;
+
+    /// Le rang d'apparence codé dans l'alpha de la couleur de rendu (128 + rang) passe
+    /// aux sommets sans limite de nombre ; la couleur de rendu garde un alpha plein.
+    #[test]
+    fn rang_d_apparence_au_dela_de_127() {
+        let model = IfcModel::new(StepFile { schema: String::new(), entities: IdMap::default() });
+        let tri = [DVec3::ZERO, DVec3::X, DVec3::Y];
+        let geom = |id: Id, rendu: Option<geom::Rgba>| ProductGeom {
+            id,
+            parts: vec![Part { color: [0.5, 0.5, 0.5, 1.0], tris: vec![tri] }],
+            lignes: Vec::new(),
+            rendu: vec![rendu],
+            motifs: Vec::new(),
+            visibilite: Vec::new(),
+        };
+        let s = assemble(model, vec![geom(1, Some([1.0, 0.0, 0.0, 128.0 + 300.0])), geom(2, Some([0.0, 1.0, 0.0, 1.0])), geom(3, None)], "essai".into());
+        assert_eq!(s.rangs_apparence.len(), s.vertices.len());
+        let rang_de = |id: Id| s.rangs_apparence[s.objects[s.object_of[&id] as usize].opaque.start as usize];
+        assert_eq!(rang_de(1), 300);
+        assert_eq!(rang_de(2), noyau::constantes::SANS_APPARENCE);
+        assert_eq!(rang_de(3), noyau::constantes::SANS_APPARENCE);
+        assert_eq!(s.couleurs_rendu[s.objects[s.object_of[&1] as usize].opaque.start as usize], [255, 0, 0, 255]);
     }
 }
