@@ -14,8 +14,10 @@ struct Reglages {
     rebonds: u32,
     exposition: f32,
     scene: u32,
-    _r0: u32,
-    _r1: u32,
+    // exposition automatique : adaptée à la luminance de l'image (sinon fixe)
+    expo_auto: u32,
+    // passes du filtre à trous (1 à 3) : l'image affichée lit A (impair) ou B (2)
+    passes_filtre: u32,
 }
 
 @group(0) @binding(0) var<uniform> r: Reglages;
@@ -30,16 +32,25 @@ struct Reglages {
 // texture : teinte sRGB), rugosité ; métal, transparence, émission ; texture : couche
 // (négative : aucune), intensité, inversion, rotation ; taille (mm), décalage (mm)
 @group(0) @binding(4) var<storage, read> materiaux: array<vec4f>;
-@group(0) @binding(5) var<storage, read_write> somme: array<vec4f>;
+// par pixel (n pixels) : somme des échantillons [0, n) ; éclairage direct du premier
+// impact (soleil, émission ; ciel pour un pixel de ciel), accumulé de même et gardé net
+// [n, 2n)
+@group(0) @binding(5) var<storage, read_write> cumul: array<vec4f>;
 @group(0) @binding(6) var image: texture_storage_2d<rgba8unorm, write>;
 // placement de la texture par triangle (origine, cosinus, sinus ; nuls : aucun)
 @group(0) @binding(7) var<storage, read> places: array<vec4f>;
 @group(0) @binding(8) var textures: texture_2d_array<f32>;
 @group(0) @binding(9) var echantillonneur: sampler;
-// guide du débruitage, deux vec4 par pixel : normale et distance du premier impact
-// (négative : ciel), écrites au premier échantillon ; somme des albedos et nombre
-// (moyenne sur les mêmes échantillons que la couleur)
-@group(0) @binding(10) var<storage, read_write> guide: array<vec4f>;
+// éclairement indirect filtré, tampons alternés A [0, n) et B [n, 2n)
+@group(0) @binding(10) var<storage, read_write> filtre: array<vec4f>;
+// guide du débruitage, deux vec4 par pixel : normale (octaédrique), plan (n · p) et
+// distance du premier impact (négative : ciel), écrits au premier échantillon ; somme
+// des albedos et nombre (moyenne sur les mêmes échantillons que la couleur) ; puis
+// moyenne géométrique de la luminance (exposition automatique) en 2n
+@group(0) @binding(11) var<storage, read_write> guide: array<vec4f>;
+
+
+var<workgroup> partage: array<f32, 256>;
 
 const PI = 3.14159265;
 // demi-angle apparent du soleil (élargi : pénombre visible)
@@ -320,6 +331,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var largeur = length(a2.xyz / a2.w - o);
     var debit = vec3f(1.0);
     var lumiere = vec3f(0.0);
+    var lumiere_directe = vec3f(0.0);
     // dernier rebond spéculaire (ou rayon de la caméra) : le disque du soleil compte
     var miroir = true;
     for (var rebond = 0u; rebond <= r.rebonds; rebond++) {
@@ -339,6 +351,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
                 c += couleur_soleil() / (PI * RAYON_SOLEIL * RAYON_SOLEIL) * 0.02;
             }
             lumiere += debit * c;
+            if rebond == 0u {
+                lumiere_directe = lumiere;
+            }
             break;
         }
         let k = x.tri;
@@ -378,11 +393,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             // vitrage : rien à séparer (la couleur vient de ce qui est derrière)
             guide_albedo(i, select(albedo, vec3f(1.0), transp > 0.0));
             if r.echantillon == 0u {
-                guide[2u * i] = vec4f(n, x.t);
+                guide[2u * i] = vec4f(octaedre(n), dot(n, p), x.t);
             }
         }
         let ecart = max(1e-3, length(p) * 2e-6);
         lumiere += debit * albedo * emission * 4.0;
+        if rebond == 0u {
+            lumiere_directe = lumiere;
+        }
         // vitrage : la lumière traverse (teintée), un peu de reflet
         let cosi = max(dot(n, -d), 0.0);
         let f0 = mix(vec3f(0.04), albedo, metal);
@@ -412,6 +430,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
                     let obstacle = tracer(p + ng * ecart, l, 1e30, true);
                     if obstacle.tri == 0xffffffffu {
                         lumiere += debit * albedo * couleur_soleil() * c / PI * PI * 0.5;
+                        if rebond == 0u {
+                            lumiere_directe = lumiere;
+                        }
                     }
                 }
             }
@@ -435,35 +456,72 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             debit /= q;
         }
     }
-    lumiere = min(lumiere, vec3f(PLAFOND));
+    let dir = min(lumiere_directe, vec3f(PLAFOND));
+    lumiere = dir + min(lumiere - lumiere_directe, vec3f(PLAFOND));
     var s = vec4f(lumiere, 1.0);
+    var sd = vec4f(dir, 1.0);
     if r.echantillon > 0u {
-        s += somme[i];
+        s += cumul[i];
+        sd += cumul[pixels() + i];
     }
-    somme[i] = s;
+    cumul[i] = s;
+    cumul[pixels() + i] = sd;
 }
 
-// Image affichée : moyenne des échantillons, débruitée tant qu'ils sont peu nombreux.
-// Filtre bilatéral 7 × 7 sur l'éclairement (couleur divisée par l'albedo : les
-// textures restent nettes), arrêté par les écarts de normale et de distance ; sa
-// largeur décroît avec le nombre d'échantillons (nulle au-delà de 600 environ).
-@compute @workgroup_size(8, 8)
-fn debruiter(@builtin(global_invocation_id) id: vec3u) {
+// Débruitage : filtre à trous (Dammertz et al. 2010, base de SVGF), noyau 5 × 5 de
+// spline B3 aux pas 1, 2 puis 4 (rayon effectif 16 pixels), appliqué à l'éclairement
+// indirect seul (couleur sans le direct, divisée par l'albedo : textures et ombres du
+// soleil restent nettes), arrêté par la normale et l'écart au plan de la face.
+
+// normale unitaire en deux composantes (projection octaédrique) et retour
+fn octaedre(n: vec3f) -> vec2f {
+    let p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+    if n.z >= 0.0 {
+        return p;
+    }
+    return (1.0 - abs(p.yx)) * select(vec2f(-1.0), vec2f(1.0), p >= vec2f(0.0));
+}
+
+fn depli_octaedre(e: vec2f) -> vec3f {
+    var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
+    if n.z < 0.0 {
+        n = vec3f((1.0 - abs(n.yx)) * select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0)), n.z);
+    }
+    return normalize(n);
+}
+
+fn pixels() -> u32 {
+    return r.largeur * r.hauteur;
+}
+
+// éclairement indirect du pixel j : source (0), tampon A (1) ou B (2)
+fn indirect(source: u32, j: u32) -> vec3f {
+    if source == 1u {
+        return filtre[j].xyz;
+    }
+    if source == 2u {
+        return filtre[pixels() + j].xyz;
+    }
+    let s = cumul[j];
+    let n = max(s.w, 1.0);
+    return max(s.xyz - cumul[pixels() + j].xyz, vec3f(0.0)) / n / albedo_moyen(j);
+}
+
+fn a_trous(id: vec3u, source: u32, cible: u32, pas: i32) {
     if id.x >= r.largeur || id.y >= r.hauteur {
         return;
     }
     let i = id.y * r.largeur + id.x;
-    let s = somme[i];
-    var c = s.xyz / s.w;
     let g0 = guide[2u * i];
-    let sigma = 2.5 * min(sqrt(16.0 / s.w), 1.0);
-    if g0.w > 0.0 && sigma > 0.35 {
-        let a = albedo_moyen(i);
+    var c = indirect(source, i);
+    if g0.w > 0.0 {
+        let n0 = depli_octaedre(g0.xy);
+        let noyau = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
         var total = vec3f(0.0);
         var poids = 0.0;
-        for (var dy = -3; dy <= 3; dy++) {
-            for (var dx = -3; dx <= 3; dx++) {
-                let q = vec2i(id.xy) + vec2i(dx, dy);
+        for (var dy = -2; dy <= 2; dy++) {
+            for (var dx = -2; dx <= 2; dx++) {
+                let q = vec2i(id.xy) + vec2i(dx, dy) * pas;
                 if q.x < 0 || q.y < 0 || q.x >= i32(r.largeur) || q.y >= i32(r.hauteur) {
                     continue;
                 }
@@ -472,18 +530,82 @@ fn debruiter(@builtin(global_invocation_id) id: vec3u) {
                 if h0.w <= 0.0 {
                     continue;
                 }
-                let ecart = f32(abs(dx) + abs(dy));
-                let w = exp(-f32(dx * dx + dy * dy) / (2.0 * sigma * sigma))
-                    * pow(max(dot(h0.xyz, g0.xyz), 0.0), 64.0)
-                    * exp(-abs(h0.w - g0.w) / (0.02 * g0.w * ecart + 1e-4));
-                let sj = somme[j];
-                total += w * (sj.xyz / sj.w) / albedo_moyen(j);
+                // écart des plans des faces (et non des distances à l'œil : une face
+                // vue en biais change vite de distance d'un pixel à l'autre) ; plans
+                // comparables car les normales sont proches (poids de la normale)
+                let plan = abs(h0.z - g0.z);
+                let w = noyau[dx + 2] * noyau[dy + 2]
+                    * pow(max(dot(depli_octaedre(h0.xy), n0), 0.0), 64.0)
+                    * exp(-plan / (0.002 * g0.w + 1e-4));
+                total += w * indirect(source, j);
                 poids += w;
             }
         }
         if poids > 0.0 {
-            c = a * total / poids;
+            c = total / poids;
         }
     }
-    textureStore(image, vec2i(id.xy), vec4f(srgb(aces(c * r.exposition)), 1.0));
+    let k = select(0u, 1u, cible == 2u) * pixels() + i;
+    filtre[k] = vec4f(c, 1.0);
+}
+
+@compute @workgroup_size(8, 8)
+fn a_trous_1(@builtin(global_invocation_id) id: vec3u) {
+    a_trous(id, 0u, 1u, 1);
+}
+
+@compute @workgroup_size(8, 8)
+fn a_trous_2(@builtin(global_invocation_id) id: vec3u) {
+    a_trous(id, 1u, 2u, 2);
+}
+
+@compute @workgroup_size(8, 8)
+fn a_trous_3(@builtin(global_invocation_id) id: vec3u) {
+    a_trous(id, 2u, 1u, 4);
+}
+
+// Image affichée : direct + albedo × indirect filtré, exposée, tons ACES, sRGB.
+@compute @workgroup_size(8, 8)
+fn afficher(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= r.largeur || id.y >= r.hauteur {
+        return;
+    }
+    let i = id.y * r.largeur + id.x;
+    let s = cumul[i];
+    var c = s.xyz / max(s.w, 1.0);
+    if guide[2u * i].w > 0.0 {
+        let source = select(1u, 2u, r.passes_filtre == 2u);
+        c = cumul[pixels() + i].xyz / max(s.w, 1.0) + albedo_moyen(i) * indirect(source, i);
+    }
+    var k = r.exposition;
+    if r.expo_auto != 0u {
+        // gris moyen à 0,18 ; jamais plus sombre que l'exposition de l'extérieur au
+        // soleil, 4 IL de plus au plus (intérieur éclairé par les baies)
+        k = clamp(0.18 / max(guide[2u * pixels()].x, 1e-6), r.exposition, r.exposition * 16.0);
+    }
+    textureStore(image, vec2i(id.xy), vec4f(srgb(aces(c * k)), 1.0));
+}
+
+// Moyenne géométrique de la luminance sur une grille de 64 × 64 pixels (un groupe).
+@compute @workgroup_size(256)
+fn mesurer(@builtin(local_invocation_index) l: u32) {
+    var somme_log = 0.0;
+    for (var k = 0u; k < 16u; k++) {
+        let g = l * 16u + k;
+        let x = min(((g % 64u) * 2u + 1u) * r.largeur / 128u, r.largeur - 1u);
+        let y = min(((g / 64u) * 2u + 1u) * r.hauteur / 128u, r.hauteur - 1u);
+        let s = cumul[y * r.largeur + x];
+        somme_log += log(luminance(s.xyz / max(s.w, 1.0)) + 1e-4);
+    }
+    partage[l] = somme_log;
+    workgroupBarrier();
+    for (var pas = 128u; pas > 0u; pas >>= 1u) {
+        if l < pas {
+            partage[l] += partage[l + pas];
+        }
+        workgroupBarrier();
+    }
+    if l == 0u {
+        guide[2u * pixels()] = vec4f(exp(partage[0] / 4096.0));
+    }
 }

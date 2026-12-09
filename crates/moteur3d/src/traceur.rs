@@ -24,6 +24,19 @@ const SHADER: &str = include_str!("traceur.wgsl");
 const FEUILLE: usize = 4;
 /// Paniers de la découpe SAH.
 const PANIERS: usize = 12;
+/// Pixels tracés au plus (au-delà, image tracée plus petite et agrandie à l'affichage) :
+/// tampons par pixel liables sous la limite courante de 128 Mo, coût par image borné.
+pub const PIXELS_MAX: u64 = 2_100_000;
+
+/// Taille de l'image tracée pour une vue de `largeur` × `hauteur` pixels.
+pub fn taille_tracee(largeur: u32, hauteur: u32) -> (u32, u32) {
+    let (l, h) = (largeur.max(1) as u64, hauteur.max(1) as u64);
+    if l * h <= PIXELS_MAX {
+        return (l as u32, h as u32);
+    }
+    let k = (PIXELS_MAX as f64 / (l * h) as f64).sqrt();
+    (((l as f64 * k) as u32).max(1), ((h as f64 * k) as u32).max(1))
+}
 
 /// Réglages d'une image tracée : toute différence recommence l'accumulation.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -38,6 +51,9 @@ pub struct ParametresTrace {
     pub sol: [f32; 3],
     /// Multiplicateur avant le mappage des tons.
     pub exposition: f32,
+    /// Exposition relevée selon la luminance de l'image (intérieurs), `exposition` au
+    /// moins, 4 IL de plus au plus.
+    pub exposition_auto: bool,
     /// Rebonds de lumière au plus.
     pub rebonds: u32,
 }
@@ -174,7 +190,10 @@ pub struct Traceur {
     queue: wgpu::Queue,
     egui: std::sync::Arc<egui::mutex::RwLock<egui_wgpu::Renderer>>,
     pipeline: wgpu::ComputePipeline,
-    debruitage: wgpu::ComputePipeline,
+    /// Passes du filtre à trous (pas 1, 2, 4) puis image affichée.
+    filtres: [wgpu::ComputePipeline; 3],
+    affichage: wgpu::ComputePipeline,
+    mesure: wgpu::ComputePipeline,
     disposition: wgpu::BindGroupLayout,
     uniformes: wgpu::Buffer,
     noeuds: wgpu::Buffer,
@@ -198,9 +217,9 @@ pub struct Traceur {
 struct Cible {
     largeur: u32,
     hauteur: u32,
-    /// Tampons d’accumulation et du guide de débruitage, tenus par le groupe de liaison.
-    _somme: wgpu::Buffer,
-    _guide: wgpu::Buffer,
+    /// Tampons par pixel (cumul, filtre, guide : voir le shader), tenus par le groupe
+    /// de liaison.
+    _tampons: [wgpu::Buffer; 3],
     image: wgpu::Texture,
     texture: egui::TextureId,
     groupe: wgpu::BindGroup,
@@ -232,6 +251,7 @@ impl Traceur {
                 stockage(5, false),
                 stockage(7, true),
                 stockage(10, false),
+                stockage(11, false),
                 wgpu::BindGroupLayoutEntry {
                     binding: 8,
                     visibility: wgpu::ShaderStages::COMPUTE,
@@ -258,7 +278,8 @@ impl Traceur {
                 cache: None,
             })
         };
-        let (pipeline, debruitage) = (calcul("main"), calcul("debruiter"));
+        let (pipeline, affichage, mesure) = (calcul("main"), calcul("afficher"), calcul("mesurer"));
+        let filtres = ["a_trous_1", "a_trous_2", "a_trous_3"].map(calcul);
         let vide = |label| Self::tampon_de(&device, label, &[0u8; 32], wgpu::BufferUsages::STORAGE);
         Traceur {
             uniformes: device.create_buffer(&wgpu::BufferDescriptor { label: Some("traceur : réglages"), size: 128, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
@@ -286,7 +307,9 @@ impl Traceur {
             egui: rs.renderer.clone(),
             queue: rs.queue.clone(),
             pipeline,
-            debruitage,
+            filtres,
+            affichage,
+            mesure,
             disposition,
             device,
         }
@@ -406,18 +429,11 @@ impl Traceur {
         if self.cible.as_ref().is_some_and(|c| c.largeur == largeur && c.hauteur == hauteur) {
             return;
         }
-        let somme = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("traceur : somme"),
-            size: (largeur as u64 * hauteur as u64 * 16).max(16),
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
-        let guide = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("traceur : guide"),
-            size: (largeur as u64 * hauteur as u64 * 32).max(32),
-            usage: wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
+        // deux vec4 par pixel dans chacun, un de plus pour la luminance moyenne (8
+        // tampons de stockage liés en tout : le minimum garanti par WebGPU par étage)
+        let pixels = largeur as u64 * hauteur as u64;
+        let tampon = |label, vec4: u64| self.device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: vec4 * 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
+        let tampons = [tampon("traceur : cumul", 2 * pixels), tampon("traceur : filtre", 2 * pixels), tampon("traceur : guide", 2 * pixels + 1)];
         let image = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("traceur : image"),
             size: wgpu::Extent3d { width: largeur, height: hauteur, depth_or_array_layers: 1 },
@@ -452,22 +468,24 @@ impl Traceur {
                 entree(2, &self.positions),
                 entree(3, &self.normales),
                 entree(4, &self.materiaux),
-                entree(5, &somme),
+                entree(5, &tampons[0]),
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&vue) },
                 entree(7, &self.places),
-                entree(10, &guide),
+                entree(10, &tampons[1]),
+                entree(11, &tampons[2]),
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.images) },
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&self.echantillonneur) },
             ],
         });
-        self.cible = Some(Cible { largeur, hauteur, _somme: somme, _guide: guide, image, texture, groupe });
+        self.cible = Some(Cible { largeur, hauteur, _tampons: tampons, image, texture, groupe });
         self.dernier = None;
     }
 
     /// Ajoute jusqu'à `passes` échantillons par pixel à l'image (recommencée si les
     /// réglages ou la taille ont changé), sans dépasser `plafond`, et la renvoie pour egui.
+    /// L'image est à la taille `taille_tracee(largeur, hauteur)`.
     pub fn rendre(&mut self, p: &ParametresTrace, largeur: u32, hauteur: u32, passes: u32, plafond: u32) -> Option<egui::TextureId> {
-        let (largeur, hauteur) = (largeur.max(1), hauteur.max(1));
+        let (largeur, hauteur) = taille_tracee(largeur, hauteur);
         self.cible(largeur, hauteur);
         if self.dernier.as_ref() != Some(p) {
             self.dernier = Some(*p);
@@ -479,6 +497,10 @@ impl Traceur {
             return Some(c.texture);
         }
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("traceur") });
+        // passes du filtre selon les échantillons à la fin de cet appel : moins de
+        // filtrage à mesure que l'image converge
+        let fin = self.echantillons + passes;
+        let passes_filtre: u32 = if fin < 128 { 3 } else if fin < 512 { 2 } else { 1 };
         for _ in 0..passes {
             let mut u = [0u32; 32];
             let m = p.inverse_vue_proj.to_cols_array();
@@ -494,6 +516,8 @@ impl Traceur {
             u[27] = p.rebonds;
             u[28] = p.exposition.to_bits();
             u[29] = u32::from(self.triangles > 0);
+            u[30] = u32::from(p.exposition_auto);
+            u[31] = passes_filtre;
             // une écriture par passe : copiée dans l'ordre des commandes
             let tampon = Self::tampon_de(&self.device, "traceur : réglages de la passe", crate::gpu::as_bytes(&u), wgpu::BufferUsages::COPY_SRC);
             enc.copy_buffer_to_buffer(&tampon, 0, &self.uniformes, 0, 128);
@@ -504,10 +528,18 @@ impl Traceur {
             drop(passe);
             self.echantillons += 1;
         }
-        // image affichée, débruitée (réglages de la dernière passe)
+        // luminance moyenne puis image affichée, débruitée (réglages de la dernière passe)
         let mut passe = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("traceur : débruitage"), timestamp_writes: None });
-        passe.set_pipeline(&self.debruitage);
         passe.set_bind_group(0, &c.groupe, &[]);
+        if p.exposition_auto {
+            passe.set_pipeline(&self.mesure);
+            passe.dispatch_workgroups(1, 1, 1);
+        }
+        for f in &self.filtres[..passes_filtre as usize] {
+            passe.set_pipeline(f);
+            passe.dispatch_workgroups(largeur.div_ceil(8), hauteur.div_ceil(8), 1);
+        }
+        passe.set_pipeline(&self.affichage);
         passe.dispatch_workgroups(largeur.div_ceil(8), hauteur.div_ceil(8), 1);
         drop(passe);
         self.queue.submit([enc.finish()]);
@@ -519,8 +551,8 @@ impl Traceur {
         let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
     }
 
-    /// Image actuelle en pixels RGBA, ligne du haut en premier.
-    pub fn lire(&self) -> Result<Vec<u8>, String> {
+    /// Image actuelle en pixels RGBA, ligne du haut en premier, et sa taille.
+    pub fn lire(&self) -> Result<(u32, u32, Vec<u8>), String> {
         let c = self.cible.as_ref().ok_or("aucune image tracée")?;
         let ligne = 4 * c.largeur;
         let ligne_alignee = ligne.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -548,7 +580,7 @@ impl Traceur {
         for l in tranche.get_mapped_range().map_err(|e| e.to_string())?.chunks_exact(ligne_alignee as usize) {
             out.extend_from_slice(&l[..ligne as usize]);
         }
-        Ok(out)
+        Ok((c.largeur, c.hauteur, out))
     }
 }
 
@@ -620,6 +652,14 @@ mod tests {
             let arbre = toucher(&a, &tris, o, d);
             assert_eq!(arbre.map(|x| x.1), brute.map(|x| x.1), "rayon {k}");
         }
+    }
+
+    #[test]
+    fn taille_tracee_bornee() {
+        assert_eq!(taille_tracee(1600, 1000), (1600, 1000));
+        let (l, h) = taille_tracee(3840, 2160);
+        assert!(l as u64 * h as u64 <= PIXELS_MAX);
+        assert!((l as f32 / h as f32 - 3840.0 / 2160.0).abs() < 0.01);
     }
 
     #[test]
