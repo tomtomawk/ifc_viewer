@@ -133,20 +133,19 @@ pub(crate) fn construire_arbre(triangles: &[[Vec3; 3]]) -> Arbre {
         }
         let (mut meilleur, mut cout_min) = (0, f32::MAX);
         for coupe in 1..PANIERS {
-            let (mut g, mut d) = (Boite::VIDE, Boite::VIDE);
-            let (mut ng, mut nd) = (0, 0);
-            for k in 0..coupe {
-                if np[k] > 0 {
-                    g.union(&bp[k]);
-                    ng += np[k];
+            // boîte et nombre de triangles des paniers d'un côté de la coupe
+            let cote = |paniers: std::ops::Range<usize>| {
+                let mut b = Boite::VIDE;
+                let mut n = 0;
+                for (bk, &nk) in bp[paniers.clone()].iter().zip(&np[paniers]) {
+                    if nk > 0 {
+                        b.union(bk);
+                        n += nk;
+                    }
                 }
-            }
-            for k in coupe..PANIERS {
-                if np[k] > 0 {
-                    d.union(&bp[k]);
-                    nd += np[k];
-                }
-            }
+                (b, n)
+            };
+            let ((g, ng), (d, nd)) = (cote(0..coupe), cote(coupe..PANIERS));
             if ng == 0 || nd == 0 {
                 continue;
             }
@@ -606,8 +605,7 @@ mod tests {
                 pile.extend([premier, premier + 1]);
                 continue;
             }
-            for k in premier..premier + compte {
-                let i = a.ordre[k];
+            for &i in &a.ordre[premier..premier + compte] {
                 let [p0, p1, p2] = tris[i as usize];
                 let (e1, e2) = (p1 - p0, p2 - p0);
                 let q = d.cross(e2);
