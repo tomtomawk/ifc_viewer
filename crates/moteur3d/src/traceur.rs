@@ -308,9 +308,17 @@ impl Traceur {
     }
 
     /// Géométrie à tracer : mêmes entrées que `Renderer::upload_sommets` et
-    /// `upload_indices` (triangles opaques et transparents).
+    /// `upload_indices` (triangles opaques et transparents). Erreur (rien de chargé) si
+    /// un tampon dépasse la taille liable du GPU.
     #[allow(clippy::too_many_arguments)]
-    pub fn charger(&mut self, sommets: &[Vertex], rendu: &[[u8; 4]], rangs: &[u32], placements: &[[f32; 4]], apparences: &[Apparence], opaques: &[u32], transparents: &[u32]) {
+    pub fn charger(&mut self, sommets: &[Vertex], rendu: &[[u8; 4]], rangs: &[u32], placements: &[[f32; 4]], apparences: &[Apparence], opaques: &[u32], transparents: &[u32]) -> Result<(), String> {
+        let triangles = (opaques.len() + transparents.len()) / 3;
+        // positions (3 vec4) par triangle : le plus gros tampon
+        let octets = triangles as u64 * 48;
+        let limite = self.device.limits().max_storage_buffer_binding_size as u64;
+        if octets > limite {
+            return Err(format!("lancer de rayons impossible : {triangles} triangles, {} Mo pour une limite de {} Mo de la carte graphique", octets >> 20, limite >> 20));
+        }
         // matériaux, un par apparence : couleur (linéaire ; négative : celle du sommet ;
         // avec une texture : teinte sRGB qui la multiplie), rugosité ; métal,
         // transparence, émission ; texture : couche (négative : aucune), intensité,
@@ -391,6 +399,7 @@ impl Traceur {
             self.egui.write().free_texture(&c.texture);
         }
         self.dernier = None;
+        Ok(())
     }
 
     fn cible(&mut self, largeur: u32, hauteur: u32) {
