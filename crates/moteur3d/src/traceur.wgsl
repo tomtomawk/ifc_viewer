@@ -36,6 +36,10 @@ struct Reglages {
 @group(0) @binding(7) var<storage, read> places: array<vec4f>;
 @group(0) @binding(8) var textures: texture_2d_array<f32>;
 @group(0) @binding(9) var echantillonneur: sampler;
+// guide du débruitage, deux vec4 par pixel : normale et distance du premier impact
+// (négative : ciel), écrites au premier échantillon ; somme des albedos et nombre
+// (moyenne sur les mêmes échantillons que la couleur)
+@group(0) @binding(10) var<storage, read_write> guide: array<vec4f>;
 
 const PI = 3.14159265;
 // demi-angle apparent du soleil (élargi : pénombre visible)
@@ -271,6 +275,19 @@ fn couleur_texture(k: u32, m: u32, p: vec3f, nv: vec3f, empreinte: f32) -> vec3f
     return lineaire(t * a0.rgb);
 }
 
+fn guide_albedo(i: u32, a: vec3f) {
+    var g = vec4f(a, 1.0);
+    if r.echantillon > 0u {
+        g += guide[2u * i + 1u];
+    }
+    guide[2u * i + 1u] = g;
+}
+
+fn albedo_moyen(i: u32) -> vec3f {
+    let g = guide[2u * i + 1u];
+    return max(g.rgb / max(g.w, 1.0), vec3f(0.02));
+}
+
 fn normale(v: u32) -> vec3f {
     let x = vec3f(f32(i32(v << 24u) >> 24u), f32(i32(v << 16u) >> 24u), f32(i32(v << 8u) >> 24u));
     return x / 127.0;
@@ -311,6 +328,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             x = tracer(o, d, 1e30, false);
         }
         if x.tri == 0xffffffffu {
+            if rebond == 0u {
+                guide_albedo(i, vec3f(1.0));
+                if r.echantillon == 0u {
+                    guide[2u * i] = vec4f(0.0, 0.0, 0.0, -1.0);
+                }
+            }
             var c = ciel(d);
             if miroir && soleil_visible() && dot(d, r.soleil.xyz) > cos(RAYON_SOLEIL) {
                 c += couleur_soleil() / (PI * RAYON_SOLEIL * RAYON_SOLEIL) * 0.02;
@@ -351,6 +374,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             emission = a1.z;
         }
         let transp = transparence(k);
+        if rebond == 0u {
+            // vitrage : rien à séparer (la couleur vient de ce qui est derrière)
+            guide_albedo(i, select(albedo, vec3f(1.0), transp > 0.0));
+            if r.echantillon == 0u {
+                guide[2u * i] = vec4f(n, x.t);
+            }
+        }
         let ecart = max(1e-3, length(p) * 2e-6);
         lumiere += debit * albedo * emission * 4.0;
         // vitrage : la lumière traverse (teintée), un peu de reflet
@@ -411,6 +441,49 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         s += somme[i];
     }
     somme[i] = s;
-    let moyenne = s.xyz / s.w;
-    textureStore(image, vec2i(id.xy), vec4f(srgb(aces(moyenne * r.exposition)), 1.0));
+}
+
+// Image affichée : moyenne des échantillons, débruitée tant qu'ils sont peu nombreux.
+// Filtre bilatéral 7 × 7 sur l'éclairement (couleur divisée par l'albedo : les
+// textures restent nettes), arrêté par les écarts de normale et de distance ; sa
+// largeur décroît avec le nombre d'échantillons (nulle au-delà de 600 environ).
+@compute @workgroup_size(8, 8)
+fn debruiter(@builtin(global_invocation_id) id: vec3u) {
+    if id.x >= r.largeur || id.y >= r.hauteur {
+        return;
+    }
+    let i = id.y * r.largeur + id.x;
+    let s = somme[i];
+    var c = s.xyz / s.w;
+    let g0 = guide[2u * i];
+    let sigma = 2.5 * min(sqrt(16.0 / s.w), 1.0);
+    if g0.w > 0.0 && sigma > 0.35 {
+        let a = albedo_moyen(i);
+        var total = vec3f(0.0);
+        var poids = 0.0;
+        for (var dy = -3; dy <= 3; dy++) {
+            for (var dx = -3; dx <= 3; dx++) {
+                let q = vec2i(id.xy) + vec2i(dx, dy);
+                if q.x < 0 || q.y < 0 || q.x >= i32(r.largeur) || q.y >= i32(r.hauteur) {
+                    continue;
+                }
+                let j = u32(q.y) * r.largeur + u32(q.x);
+                let h0 = guide[2u * j];
+                if h0.w <= 0.0 {
+                    continue;
+                }
+                let ecart = f32(abs(dx) + abs(dy));
+                let w = exp(-f32(dx * dx + dy * dy) / (2.0 * sigma * sigma))
+                    * pow(max(dot(h0.xyz, g0.xyz), 0.0), 64.0)
+                    * exp(-abs(h0.w - g0.w) / (0.02 * g0.w * ecart + 1e-4));
+                let sj = somme[j];
+                total += w * (sj.xyz / sj.w) / albedo_moyen(j);
+                poids += w;
+            }
+        }
+        if poids > 0.0 {
+            c = a * total / poids;
+        }
+    }
+    textureStore(image, vec2i(id.xy), vec4f(srgb(aces(c * r.exposition)), 1.0));
 }

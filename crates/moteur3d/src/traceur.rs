@@ -174,6 +174,7 @@ pub struct Traceur {
     queue: wgpu::Queue,
     egui: std::sync::Arc<egui::mutex::RwLock<egui_wgpu::Renderer>>,
     pipeline: wgpu::ComputePipeline,
+    debruitage: wgpu::ComputePipeline,
     disposition: wgpu::BindGroupLayout,
     uniformes: wgpu::Buffer,
     noeuds: wgpu::Buffer,
@@ -197,8 +198,9 @@ pub struct Traceur {
 struct Cible {
     largeur: u32,
     hauteur: u32,
-    /// Tampon d’accumulation, tenu par le groupe de liaison.
+    /// Tampons d’accumulation et du guide de débruitage, tenus par le groupe de liaison.
     _somme: wgpu::Buffer,
+    _guide: wgpu::Buffer,
     image: wgpu::Texture,
     texture: egui::TextureId,
     groupe: wgpu::BindGroup,
@@ -229,6 +231,7 @@ impl Traceur {
                 stockage(4, true),
                 stockage(5, false),
                 stockage(7, true),
+                stockage(10, false),
                 wgpu::BindGroupLayoutEntry {
                     binding: 8,
                     visibility: wgpu::ShaderStages::COMPUTE,
@@ -245,14 +248,17 @@ impl Traceur {
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("traceur"), bind_group_layouts: &[Some(&disposition)], immediate_size: 0 });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("traceur"),
-            layout: Some(&layout),
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let calcul = |entree| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entree),
+                layout: Some(&layout),
+                module: &module,
+                entry_point: Some(entree),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let (pipeline, debruitage) = (calcul("main"), calcul("debruiter"));
         let vide = |label| Self::tampon_de(&device, label, &[0u8; 32], wgpu::BufferUsages::STORAGE);
         Traceur {
             uniformes: device.create_buffer(&wgpu::BufferDescriptor { label: Some("traceur : réglages"), size: 128, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
@@ -280,6 +286,7 @@ impl Traceur {
             egui: rs.renderer.clone(),
             queue: rs.queue.clone(),
             pipeline,
+            debruitage,
             disposition,
             device,
         }
@@ -396,6 +403,12 @@ impl Traceur {
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
+        let guide = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("traceur : guide"),
+            size: (largeur as u64 * hauteur as u64 * 32).max(32),
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
         let image = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("traceur : image"),
             size: wgpu::Extent3d { width: largeur, height: hauteur, depth_or_array_layers: 1 },
@@ -433,11 +446,12 @@ impl Traceur {
                 entree(5, &somme),
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&vue) },
                 entree(7, &self.places),
+                entree(10, &guide),
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.images) },
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&self.echantillonneur) },
             ],
         });
-        self.cible = Some(Cible { largeur, hauteur, _somme: somme, image, texture, groupe });
+        self.cible = Some(Cible { largeur, hauteur, _somme: somme, _guide: guide, image, texture, groupe });
         self.dernier = None;
     }
 
@@ -481,6 +495,12 @@ impl Traceur {
             drop(passe);
             self.echantillons += 1;
         }
+        // image affichée, débruitée (réglages de la dernière passe)
+        let mut passe = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("traceur : débruitage"), timestamp_writes: None });
+        passe.set_pipeline(&self.debruitage);
+        passe.set_bind_group(0, &c.groupe, &[]);
+        passe.dispatch_workgroups(largeur.div_ceil(8), hauteur.div_ceil(8), 1);
+        drop(passe);
         self.queue.submit([enc.finish()]);
         Some(c.texture)
     }
