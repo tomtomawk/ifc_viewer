@@ -8,6 +8,7 @@ pub mod orientation_plan;
 pub mod profondeur;
 mod profondeur_faces;
 pub mod selection_rectangle;
+pub mod traceur;
 mod placement_surface;
 mod prepasse;
 mod tuiles_motifs;

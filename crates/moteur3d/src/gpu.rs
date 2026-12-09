@@ -6,13 +6,13 @@ use eframe::egui;
 use eframe::egui_wgpu;
 use eframe::wgpu::{self, util::DeviceExt};
 use crate::profondeur::{self, COMPARAISON_INVERSEE, LOIN_INVERSE};
-use crate::apparences::{self, COTE_TEXTURE};
+use crate::apparences;
 use crate::profondeur_faces::{self, CopieProfondeur};
 use glam::{Mat4, Vec3, Vec4};
 use std::sync::Arc;
 
 /// Couches d'images des apparences (nombre maximal).
-const MAX_COUCHES: usize = 64;
+use crate::apparences::MAX_COUCHES;
 /// Réglages d'une apparence dans le tampon des apparences (`vec4`).
 const REGLAGES_APPARENCE: usize = 22;
 /// Tampon des motifs : motif (4 octets), placement (4 × f32), rang d'apparence + 1 (u32,
@@ -343,7 +343,7 @@ pub struct FrameParams {
     pub passes: Vec<ParamsPasse>,
 }
 
-fn as_bytes<T>(s: &[T]) -> &[u8] {
+pub(crate) fn as_bytes<T>(s: &[T]) -> &[u8] {
     // SAFETY: types Copy repr(C) sans padding non initialisé (Vertex : 24 octets, u32,
     // uniformes faites de f32 et u32).
     unsafe { std::slice::from_raw_parts(s.as_ptr() as *const u8, std::mem::size_of_val(s)) }
@@ -821,15 +821,7 @@ impl Renderer {
         if let Some(x) = self.images_apparences.get(chemin).filter(|x| x.0 == date) {
             return x.clone();
         }
-        let image = image::open(chemin).ok().map(|i| {
-            let mut i = i.resize_exact(COTE_TEXTURE, COTE_TEXTURE, image::imageops::FilterType::Triangle).to_rgba8();
-            let mut mips = vec![i.as_raw().clone()];
-            while i.width() > 1 {
-                i = image::imageops::resize(&i, i.width() / 2, i.height() / 2, image::imageops::FilterType::Triangle);
-                mips.push(i.as_raw().clone());
-            }
-            Arc::new(mips)
-        });
+        let image = apparences::image_et_mipmaps(chemin);
         self.images_apparences.insert(chemin.to_string(), (date, image.clone()));
         (date, image)
     }

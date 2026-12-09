@@ -17,6 +17,7 @@ Dépendances internes autorisées : `noyau`, `modele`, `scene` (`maillage` en de
 | `apparences.rs` | images des apparences envoyées au GPU (`couches_images`) |
 | `tuiles_motifs.rs` | masques périodiques des segments dessinés, en couches indexées par code de motif |
 | `placement_surface.rs` | attributs GPU du placement partagé entre le motif de surface et l’apparence du matériau |
+| `traceur.rs`, `traceur.wgsl` | lancer de rayons progressif (`Traceur`) : arbre englobant SAH, tracé de chemins en calcul, accumulation, image egui |
 | `fond.rs` | couleur de fond des vues (seule source : projet, familles, captures) |
 | `orientation_plan.rs` | repère d'orientation des plans (egui) |
 | `selection_rectangle.rs` | sélection par rectangle (egui) |
@@ -26,7 +27,7 @@ Profondeur de la vue inversée : effacer à `LOIN_INVERSE`, comparer avec `COMPA
 
 Apparences (`scene.wgsl`) : `effet_apparence` reçoit une `Projection` ; les faces verticales courbes passent par `effet_courbe` (projections sur les plans verticaux des axes). Herbe : `fs_herbe` / `brin_herbe`, `COUCHES_HERBE` couches dessinées par instances, trois réseaux de cellules tournés (pas de rangs).
 
-`MAX_APPARENCES` est dans `noyau::constantes` et en dur dans `scene.wgsl` : les deux valeurs doivent rester égales. Les tests `shader_*_valide` valident les shaders (naga) sans GPU. Le rendu lui-même ne se teste pas sans affichage. `paint` garde deux affichages (pleine résolution, résolution réduite de la navigation : 1,5 mégapixel au plus, agrandie avec filtrage) et ne redessine pas tant que `FrameParams` et la taille ne changent pas (`Affichage::image`) : toute méthode qui envoie des données au GPU oublie ces images. `gpu.rs` dépasse 600 lignes (`Renderer` à un seul `impl`) : ne pas l'agrandir. `TAILLE_OMBRES` vaut 2048 en wasm32 (4096 sur poste) : la mémoire GPU d'un onglet est comptée.
+Apparences : nombre libre (tampon de stockage, rang par sommet `upload_sommets`) ; `MAX_APPARENCES` (`noyau::constantes`) ne borne que l'ancien codage par alpha d'`upload_vertices`. Les tests `shader_*_valide` valident les shaders (naga) sans GPU. Le rendu lui-même ne se teste pas sans affichage. `paint` garde deux affichages (pleine résolution, résolution réduite de la navigation : 1,5 mégapixel au plus, agrandie avec filtrage) et ne redessine pas tant que `FrameParams` et la taille ne changent pas (`Affichage::image`) : toute méthode qui envoie des données au GPU oublie ces images. `gpu.rs` dépasse 600 lignes (`Renderer` à un seul `impl`) : ne pas l'agrandir. `TAILLE_OMBRES` vaut 2048 en wasm32 (4096 sur poste) : la mémoire GPU d'un onglet est comptée.
 
 ## Quand modifier ici
 

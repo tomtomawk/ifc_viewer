@@ -6,6 +6,20 @@ use std::sync::Arc;
 /// Côté des images des apparences (pixels, mipmaps jusqu'à 1).
 pub const COTE_TEXTURE: u32 = 1024;
 
+/// Images d'apparences différentes au plus (couches du tableau de textures).
+pub const MAX_COUCHES: usize = 64;
+
+/// Image ramenée au carré de `COTE_TEXTURE`, avec ses mipmaps (RGBA). None : illisible.
+pub fn image_et_mipmaps(chemin: &str) -> Option<Arc<Vec<Vec<u8>>>> {
+    let mut i = image::open(chemin).ok()?.resize_exact(COTE_TEXTURE, COTE_TEXTURE, image::imageops::FilterType::Triangle).to_rgba8();
+    let mut mips = vec![i.as_raw().clone()];
+    while i.width() > 1 {
+        i = image::imageops::resize(&i, i.width() / 2, i.height() / 2, image::imageops::FilterType::Triangle);
+        mips.push(i.as_raw().clone());
+    }
+    Some(Arc::new(mips))
+}
+
 /// Tableau de textures des apparences : une couche par image (mipmaps), une couche
 /// blanche s'il n'y en a aucune.
 pub fn couches_images(device: &wgpu::Device, queue: &wgpu::Queue, images: &[Arc<Vec<Vec<u8>>>]) -> wgpu::TextureView {
