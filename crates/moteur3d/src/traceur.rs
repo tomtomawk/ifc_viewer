@@ -315,7 +315,7 @@ impl Traceur {
         let triangles = (opaques.len() + transparents.len()) / 3;
         // positions (3 vec4) par triangle : le plus gros tampon
         let octets = triangles as u64 * 48;
-        let limite = self.device.limits().max_storage_buffer_binding_size as u64;
+        let limite = self.device.limits().max_storage_buffer_binding_size;
         if octets > limite {
             return Err(format!("lancer de rayons impossible : {triangles} triangles, {} Mo pour une limite de {} Mo de la carte graphique", octets >> 20, limite >> 20));
         }
