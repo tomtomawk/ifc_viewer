@@ -4,6 +4,7 @@ pub(crate) mod projet_natif;
 pub(crate) mod vues;
 pub(crate) mod detail;
 pub(crate) mod viewport;
+pub(crate) mod rendu_rayons;
 pub(crate) mod clics;
 pub(crate) mod navigation_vue;
 pub(crate) mod projection;

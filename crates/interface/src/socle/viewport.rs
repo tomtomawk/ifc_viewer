@@ -487,7 +487,7 @@ impl Application {
         if navigation {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
-        if largeur > 0 && hauteur > 0 && let Some(id) = self.renderer.as_mut().and_then(|r| r.paint(&params, largeur, hauteur, navigation)) {
+        if let Some(id) = self.image_vue(ui, &params, [largeur, hauteur], navigation, mode_trace || resp.dragged() || self.vol.actif) {
             ui.painter().image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
         }
         self.dessiner_poignees_annotation(ui, rect, mode_trace && !poignee_annotation);

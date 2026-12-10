@@ -482,11 +482,11 @@ pub struct Application {
     confirmer_fermeture: Option<(bool, usize)>, // application entière, ou identifiant du document
     documents: BTreeMap<usize, DocumentOuvert>,
     document_actif: usize,
-    /// Registre des changements de document actif (projets et familles), lu par le
-    /// pilote : le plus récent en dernier.
+    /// Changements de document actif, du plus ancien au plus récent (pilote).
     journal_documents: Vec<serde_json::Value>,
     prochain_document: usize,
     renderer: Option<Renderer>,
+    rendu_rayons: crate::socle::rendu_rayons::RenduRayons,
     renderer_famille: Option<Renderer>,
     scene: Option<Scene>,
     /// Métadonnées du fichier Revit ouvert.
@@ -699,8 +699,7 @@ pub struct Application {
 
 impl Application {
     pub fn new(cc: &eframe::CreationContext<'_>, path: Option<PathBuf>) -> Self {
-        let mut error = None;
-        let mut alertes = Vec::new();
+        let (mut error, mut alertes) = (None, Vec::new());
         let renderer_famille = cc.wgpu_render_state.as_ref().and_then(|rs| Renderer::new(rs).ok());
         let renderer = match cc.wgpu_render_state.as_ref().map(Renderer::new) {
             Some(Ok(r)) => Some(r),
@@ -745,6 +744,7 @@ impl Application {
             journal_documents: Vec::new(),
             prochain_document: 1,
             renderer,
+            rendu_rayons: crate::socle::rendu_rayons::RenduRayons::new(cc.wgpu_render_state.as_ref()),
             renderer_famille,
             scene: None,
             rvt: None,

@@ -61,6 +61,7 @@ fn limites_gpu() -> eframe::egui_wgpu::WgpuConfiguration {
             let mut d = defaut(adaptateur);
             let carte = adaptateur.limits();
             d.required_limits.max_buffer_size = d.required_limits.max_buffer_size.max(carte.max_buffer_size);
+            d.required_limits.max_storage_buffer_binding_size = carte.max_storage_buffer_binding_size;
             d
         });
     }

@@ -23,6 +23,9 @@ impl Application {
                 self.section_echelle_detail(ui, gabaritee);
                 ui.separator();
                 self.section_apparence(ui, plan);
+                if vue_3d && self.jeu_actif().is_none() {
+                    self.bouton_lancer_rayons(ui);
+                }
                 ui.separator();
                 self.section_cadrage(ui);
                 ui.separator();

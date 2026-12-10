@@ -279,8 +279,7 @@ impl Application {
         let dans_la_plage = |o: &scene::SceneObject| limite_basse.is_none_or(|bas| {
             if matches!(&*o.class, "IFCSLAB" | "IFCCOVERING" | "IFCROOF" | "IFCANNOTATION" | "IFCGEOGRAPHICELEMENT") { o.max.z >= bas - 0.002 } else { o.max.z > bas + 0.002 }
         });
-        // éléments masqués dans la vue : leurs identifiants de scène calculés une fois, puis
-        // chaque objet (ou son parent) y est cherché
+        // Éléments masqués dans la vue, recherchés par identifiant de scène (objet ou parent).
         let masques_vue: HashSet<Id> = self.vue_native_id().and_then(|id| { let projet = &self.natif.as_ref()?.0; projet.vues.iter().find(|v| v.id == id).map(|vue| (projet, vue)) }).filter(|(_, vue)| !vue.elements_masques.is_empty()).map(|(projet, vue)| {
             let masques: HashSet<Id> = crate::socle::document_bim::elements_natifs(projet).filter(|(_, cle)| vue.elements_masques.contains(*cle)).map(|(genre, cle)| modele::identifiants::id_natif(genre, cle)).collect();
             scene.objects.iter().filter(|o| masques.contains(&o.id) || scene.model.parent.get(&o.id).is_some_and(|id| masques.contains(id)))
@@ -323,6 +322,7 @@ impl Application {
         if let Some(r) = self.renderer.as_mut() {
             r.upload_indices(&opaque, &transp, &lines, &aretes);
         }
+        self.rendu_rayons.indices_visibles(opaque, transp);
         self.coupe_dirty = true;
     }
 
