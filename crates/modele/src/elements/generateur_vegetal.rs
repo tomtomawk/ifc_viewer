@@ -1,5 +1,5 @@
 //! Générateur intégré de végétaux pour le style Réaliste : essences (silhouettes) et
-//! géométrie de remplacement (tronc, branches, plans de feuillage) tirée d'une graine.
+//! géométrie de remplacement (tronc, branches, bouquets de feuilles) tirée d'une graine.
 //! Les familles de la catégorie Végétation le désignent par leur paramètre `Rendu`
 //! (`vegetation::REFERENCES`).
 use glam::DVec3;
@@ -83,16 +83,24 @@ pub(crate) fn tronc(bas: DVec3, haut: f64, r0: f64, r1: f64, n: usize) -> Vec<[D
     out
 }
 
-/// Plan de feuillage carré de côté `c`, centré en `centre`, de normale `n`.
-fn carte(centre: DVec3, n: DVec3, c: f64, tourne: f64) -> [[DVec3; 3]; 2] {
-    let n = n.normalize_or(DVec3::Z);
-    let t0 = if n.z.abs() < 0.9 { n.cross(DVec3::Z) } else { n.cross(DVec3::X) }.normalize();
-    let b0 = n.cross(t0);
-    let (s, co) = tourne.sin_cos();
-    let (t, b) = (t0 * co + b0 * s, b0 * co - t0 * s);
-    let h = c * 0.5;
-    let p = |x: f64, y: f64| centre + t * x * h + b * y * h;
-    [[p(-1.0, -1.0), p(1.0, -1.0), p(1.0, 1.0)], [p(-1.0, -1.0), p(1.0, 1.0), p(-1.0, 1.0)]]
+/// Grappe de feuilles lancéolées, pliées le long de la nervure et étagées en spirale.
+fn bouquet(triangles: &mut Vec<[DVec3; 3]>, centre: DVec3, axe: DVec3, taille: f64, alea: &mut Alea) {
+    let t = axe.cross(if axe.z.abs() < 0.9 { DVec3::Z } else { DVec3::X }).normalize();
+    let b = axe.cross(t);
+    let phase = alea.entre(0.0, std::f64::consts::TAU);
+    for i in 0..18 {
+        let angle = phase + i as f64 * 2.39996;
+        let radial = t * angle.cos() + b * angle.sin();
+        let base = centre + axe * ((i as f64 / 17.0 - 0.5) * taille * 0.62);
+        let longueur = taille * alea.entre(0.19, 0.43);
+        let direction = (radial + axe * alea.entre(0.1, 0.7)).normalize();
+        let milieu = base + direction * longueur * 0.52;
+        let bord = axe.cross(radial) * longueur * 0.23;
+        let nervure = milieu + axe * longueur * 0.09;
+        let pointe = base + direction * longueur;
+        triangles.extend([[base, milieu + bord, nervure], [nervure, milieu + bord, pointe],
+            [base, nervure, milieu - bord], [nervure, pointe, milieu - bord]]);
+    }
 }
 
 /// Point tiré uniformément dans la boule unité.
@@ -105,15 +113,15 @@ fn dans_boule(alea: &mut Alea) -> DVec3 {
     }
 }
 
-/// Géométrie de remplacement (style Réaliste) : tronc et branches, plans de feuillage
-/// (texture de feuilles découpée par le matériau « Feuillage »).
+/// Géométrie de remplacement (style Réaliste) : tronc et branches, bouquets de feuilles
+/// avec des feuilles pliées en trois dimensions.
 pub struct Remplacement {
     pub bois: Vec<[DVec3; 3]>,
     pub feuillage: Vec<[DVec3; 3]>,
 }
 
 /// Végétal de remplacement du style Réaliste (mm) pour une essence, pied en `pied`,
-/// hauteur `h`, diamètre du houppier `d` : tronc, branches et plans de feuillage tirés
+/// hauteur `h`, diamètre du houppier `d` : tronc, branches et bouquets de feuilles tirés
 /// d'une suite pseudo-aléatoire déterminée par `graine` (même végétal à chaque calcul).
 pub fn remplacement_vegetal(essence: Essence, pied: DVec3, h: f64, d: f64, graine: &str) -> Remplacement {
     {
@@ -152,13 +160,13 @@ pub fn remplacement_vegetal(essence: Essence, pied: DVec3, h: f64, d: f64, grain
                 bois.push([p(u0, r0, 0.0), p(u1, r0 * 0.3, l), p(u0, r0 * 0.3, l)]);
             }
         }
-        // plans de feuillage
-        let (n_cartes, cote) = match essence {
+        // bouquets de feuilles
+        let (nb_bouquets, cote) = match essence {
             Essence::Feuillu => ((d * d / 220_000.0) as usize, d * 0.2),
             Essence::Conifere => ((d * h / 260_000.0) as usize, d * 0.22),
             Essence::Fastigie => ((d * h / 160_000.0) as usize, d * 0.38),
         };
-        for _ in 0..n_cartes.clamp(120, 260) {
+        for _ in 0..nb_bouquets.clamp(120, 260) {
             let q = dans_boule(&mut alea);
             let c = match essence {
                 Essence::Conifere => {
@@ -174,11 +182,11 @@ pub fn remplacement_vegetal(essence: Essence, pied: DVec3, h: f64, d: f64, grain
                     DVec3::new(q.x * rh, q.y * rh, q.z * rv)
                 }
             };
-            let centre_carte = pied + DVec3::Z * centre + c;
+            let centre_bouquet = pied + DVec3::Z * centre + c;
             // orientation : surtout vers l'extérieur, un peu au hasard
             let n = (DVec3::new(c.x / rh, c.y / rh, c.z / rv * 0.6) + dans_boule(&mut alea) * 0.9).normalize_or(DVec3::Z);
             let tc = cote * alea.entre(0.75, 1.2);
-            feuillage.extend(carte(centre_carte, n, tc, alea.entre(0.0, std::f64::consts::TAU)));
+            bouquet(&mut feuillage, centre_bouquet, n, tc, &mut alea);
         }
         Remplacement { bois, feuillage }
     }

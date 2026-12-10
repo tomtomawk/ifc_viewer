@@ -405,13 +405,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let cosi = max(dot(n, -d), 0.0);
         let f0 = mix(vec3f(0.04), albedo, metal);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - cosi, 5.0);
-        if transp > 0.0 && hasard() < transp * (1.0 - luminance(fresnel)) {
+        // Choisir la réflexion de surface avant la transmission pour ne pas
+        // multiplier deux fois la probabilité de Fresnel sur une vitre.
+        if transp > 0.0 && hasard() < luminance(fresnel) {
+            let reflet = reflect(d, n);
+            let dir = normalize(reflet + dans_sphere() * rugosite * rugosite);
+            d = select(reflect(d, ng), dir, dot(dir, ng) > 0.0);
+            o = p + ng * ecart;
+            miroir = rugosite < 0.25;
+            continue;
+        }
+        if transp > 0.0 && hasard() < transp {
             debit *= mix(vec3f(1.0), albedo, 0.35);
             o = p - ng * ecart;
             continue;
         }
         let specularite = clamp(mix(luminance(fresnel) * (1.0 - 0.6 * rugosite), 1.0, metal), 0.0, 1.0);
-        if hasard() < specularite {
+        if transp == 0.0 && hasard() < specularite {
             let reflet = reflect(d, n);
             let dir = normalize(reflet + dans_sphere() * rugosite * rugosite);
             if dot(dir, ng) <= 0.0 {

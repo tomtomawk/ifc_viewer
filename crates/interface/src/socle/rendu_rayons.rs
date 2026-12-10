@@ -77,6 +77,18 @@ impl RenduRayons {
         };
         let traceur = self.traceur.get_or_insert_with(|| Traceur::new(gpu));
         if !self.charge {
+            // Le volume simplifié des familles végétales est réservé au style graphique.
+            for indices in [&mut self.indices.0, &mut self.indices.1] {
+                let mut visibles = 0;
+                for debut in (0..indices.len()).step_by(3) {
+                    if scene.motifs_surface.get(indices[debut] as usize).is_some_and(|m| m[3] == 1) {
+                        continue;
+                    }
+                    indices.copy_within(debut..debut + 3, visibles);
+                    visibles += 3;
+                }
+                indices.truncate(visibles);
+            }
             traceur.charger(
                 &scene.vertices,
                 &scene.couleurs_rendu,
