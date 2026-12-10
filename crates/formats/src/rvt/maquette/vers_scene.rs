@@ -493,6 +493,7 @@ pub(super) fn bandes_couches_mur(m: &Maquette, mur: &Mur, origine: DVec3) -> Opt
 }
 
 pub fn scene(m: &Maquette, titre: &str, file_name: String, format: &str) -> Scene {
+    let verre = scene::vitrage::clair_reflechissant();
     let mut b = Builder { entities: IdMap::default() };
     let mut element_de: HashMap<Id, i64> = HashMap::new();
     let n = Value::Null;
@@ -613,6 +614,10 @@ pub fn scene(m: &Maquette, titre: &str, file_name: String, format: &str) -> Scen
             // donnée par une texture (sa valeur n'est alors qu'un repli)
             let rendu_mat = |k: i64| -> Option<Rgba> {
                 let x = m.materiaux.get(&k)?;
+                if scene::vitrage::nom_revit(&x.nom) {
+                    let [r, g, b] = verre.teinte.unwrap_or([255; 3]).map(|c| c as f32 / 255.0);
+                    return Some([r, g, b, 128.0]);
+                }
                 let a = m.apparences.get(&x.apparence)?;
                 let d = a.diffuse.filter(|_| a.texture.is_none())?;
                 Some([d[0] as f32, d[1] as f32, d[2] as f32, 1.0 - x.transparence as f32])
@@ -620,7 +625,11 @@ pub fn scene(m: &Maquette, titre: &str, file_name: String, format: &str) -> Scen
             let rendu: Vec<Option<Rgba>> = par_mat.keys().map(|&k| if p.classe == "IFCSPACE" { None } else { rendu_mat(k) }).collect();
             let parts = par_mat
                 .into_iter()
-                .map(|(k, tris)| Part { color: if p.classe == "IFCSPACE" { defaut } else { m.materiaux.get(&k).map(couleur).unwrap_or(defaut) }, tris })
+                .map(|(k, tris)| Part { color: if p.classe == "IFCSPACE" { defaut } else { m.materiaux.get(&k).map(|x| {
+                    let mut c = couleur(x);
+                    if scene::vitrage::nom_revit(&x.nom) { c[3] = 1.0 - verre.transparence; }
+                    c
+                }).unwrap_or(defaut) }, tris })
                 .collect();
             geoms.push(ProductGeom { visibilite: Vec::new(), id, parts, lignes: Vec::new(), rendu, motifs: Vec::new() });
             // motifs de surface des matériaux (motifs de modèle), calés face par face
@@ -994,6 +1003,7 @@ pub fn scene(m: &Maquette, titre: &str, file_name: String, format: &str) -> Scen
     }
     let model = IfcModel::new(StepFile { schema: format!("REVIT {format}"), entities: b.entities });
     let mut s = crate::ifc::assemblage::assemble(model, geoms, file_name);
+    s.apparences.push(verre);
     for (&ent, &el) in &element_de {
         if let Some(mur) = m.murs.iter().find(|w| w.id == el)
             && let Some(bandes) = bandes_couches_mur(m, mur, s.origin) { s.couches_coupe.insert(ent, bandes); }

@@ -7,6 +7,7 @@
 //! Unités : millimètres ; coordonnées du fichier source (Revit : origine interne ; IFC :
 //! repère du projet).
 
+pub mod vitrage;
 pub mod contextes;
 pub mod categories;
 pub use categories::{CategorieMateriau, StyleCategorie};

@@ -369,7 +369,7 @@ impl Traceur {
                     carte = [k as f32, t.intensite, f32::from(u8::from(t.inverser)), (t.rotation as f32).to_radians(), l, h, t.decalage[0] as f32, t.decalage[1] as f32];
                 }
             }
-            materiaux.push([c[0], c[1], c[2], a.rugosite, a.metallique, a.transparence, a.emission, 0.0, carte[0], carte[1], carte[2], carte[3], carte[4], carte[5], carte[6], carte[7]]);
+            materiaux.push([c[0], c[1], c[2], a.rugosite, a.metallique, a.transparence, a.emission, a.refraction, carte[0], carte[1], carte[2], carte[3], carte[4], carte[5], carte[6], carte[7]]);
         }
         if couches != self.couches {
             self.images = apparences::couches_images(&self.device, &self.queue, &images);

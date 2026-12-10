@@ -373,6 +373,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         var rugosite = 0.7;
         var metal = 0.0;
         var emission = 0.0;
+        var indice = 1.5;
         let m = bitcast<u32>(positions[3u * k + 1u].w);
         if m > 0u {
             let a0 = materiaux[4u * (m - 1u)];
@@ -387,6 +388,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             }
             metal = a1.x;
             emission = a1.z;
+            indice = max(a1.w, 1.0);
         }
         let transp = transparence(k);
         if rebond == 0u {
@@ -403,7 +405,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         }
         // vitrage : la lumière traverse (teintée), un peu de reflet
         let cosi = max(dot(n, -d), 0.0);
-        let f0 = mix(vec3f(0.04), albedo, metal);
+        let rapport = (indice - 1.0) / (indice + 1.0);
+        let f0 = mix(vec3f(select(0.04, rapport * rapport, transp > 0.0)), albedo, metal);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - cosi, 5.0);
         // Choisir la réflexion de surface avant la transmission pour ne pas
         // multiplier deux fois la probabilité de Fresnel sur une vitre.

@@ -86,6 +86,16 @@ pub fn convertir_maquette(m: &Maquette, c: &mut Conversion) {
 
     for x in m.materiaux.values() {
         c.couleurs.insert(x.nom.clone(), x.couleur);
+        if modele::vitrage::nom_revit(&x.nom) {
+            let mut materiau = c.projet.materiau_par_defaut(&x.nom);
+            materiau.couleur = x.couleur;
+            materiau.apparence = modele::vitrage::clair_reflechissant();
+            if let Some(existant) = c.projet.materiaux.iter_mut().find(|m| m.nom == x.nom) {
+                existant.apparence = materiau.apparence;
+            } else {
+                c.projet.materiaux.push(materiau);
+            }
+        }
     }
     // murs
     let mut types_murs: HashMap<i64, String> = HashMap::new();

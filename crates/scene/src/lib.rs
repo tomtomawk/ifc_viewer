@@ -159,6 +159,8 @@ impl ReperePartage {
     }
 }
 
+pub use modele::vitrage;
+
 impl Scene {
     /// Bandes de matériaux utilisées pour couper cet objet au niveau de détail demandé.
     pub fn couches_de_coupe(&self, id: Id, detail: modele::famille::modelee::NiveauDetail) -> Option<&[CoucheCoupe]> {
