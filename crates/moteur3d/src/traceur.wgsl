@@ -28,9 +28,9 @@ struct Reglages {
 @group(0) @binding(2) var<storage, read> positions: array<vec4f>;
 // normales des trois sommets (snorm8 × 3)
 @group(0) @binding(3) var<storage, read> normales: array<vec4u>;
-// huit vec4 par matériau : couleur (linéaire, négative : celle du sommet ; avec une
-// texture : teinte sRGB), rugosité ; métal, transparence, émission, indice ; puis trois
-// cartes (couleur, relief ou normales, découpe), deux vec4 chacune : couche (négative :
+// douze vec4 par matériau : couleur (linéaire, négative : celle du sommet ; avec une
+// texture : teinte sRGB), rugosité ; métal, transparence, émission, indice ; puis cinq
+// cartes (couleur, relief ou normales, découpe, rugosité, émission), deux vec4 chacune : couche (négative :
 // aucune), intensité (relief : profondeur en mm), drapeaux (1 inversion, 4 normales),
 // rotation ; taille (mm), décalage (mm)
 @group(0) @binding(4) var<storage, read> materiaux: array<vec4f>;
@@ -195,7 +195,7 @@ fn transparence(k: u32) -> f32 {
     let alpha = f32(bitcast<u32>(positions[3u * k].w) >> 24u) / 255.0;
     var t = 1.0 - alpha;
     if m > 0u {
-        t = max(t, materiaux[8u * (m - 1u) + 1u].y);
+        t = max(t, materiaux[12u * (m - 1u) + 1u].y);
     }
     return t;
 }
@@ -211,14 +211,14 @@ fn normale_sommets(k: u32, u: f32, v: f32) -> vec3f {
 // que le rendu par trame (`seuil_decoupe`) ; `empreinte` : largeur du rayon (m).
 fn decoupe(k: u32, p: vec3f, u: f32, v: f32, empreinte: f32) -> bool {
     let m = bitcast<u32>(positions[3u * k + 1u].w);
-    if m == 0u || materiaux[8u * (m - 1u) + 6u].x < 0.0 {
+    if m == 0u || materiaux[12u * (m - 1u) + 6u].x < 0.0 {
         return false;
     }
     let j = projection(k, p, normale_sommets(k, u, v));
     let c = carte(m - 1u, 6u, j.uv, empreinte);
     let lod = c.w;
     let seuil = 0.5 * (1.0 - clamp((lod - 2.0) * 0.1, 0.0, 0.55));
-    return mix(1.0, c.r, materiaux[8u * (m - 1u) + 6u].y) < seuil;
+    return mix(1.0, c.r, materiaux[12u * (m - 1u) + 6u].y) < seuil;
 }
 
 // premier triangle touché ; `ombre` : premier obstacle opaque, sans le plus proche ;
@@ -313,11 +313,11 @@ fn projection(k: u32, p: vec3f, nv: vec3f) -> Projection {
     return Projection(uvm * 1000.0, eu, ev);
 }
 
-// Carte j (2 : couleur, 4 : relief, 6 : découpe) du matériau m au point uv (mm), niveau
+// Carte j (2 : couleur, 4 : relief, 6 : découpe, 8 : rugosité, 10 : émission) du matériau m au point uv (mm), niveau
 // de mipmap selon l'empreinte du rayon (m) ; w : niveau.
 fn carte(m: u32, j: u32, uv: vec2f, empreinte: f32) -> vec4f {
-    let a = materiaux[8u * m + j];
-    let b = materiaux[8u * m + j + 1u];
+    let a = materiaux[12u * m + j];
+    let b = materiaux[12u * m + j + 1u];
     let c = cos(a.w);
     let s = sin(a.w);
     let taille = max(b.xy, vec2f(1.0));
@@ -333,7 +333,7 @@ fn carte(m: u32, j: u32, uv: vec2f, empreinte: f32) -> vec4f {
 // Normale perturbée par la carte de relief ou de normales du matériau m (scene.wgsl :
 // pente de la hauteur sur un texel, ou normales dans le repère de la projection).
 fn relief(m: u32, j: Projection, n: vec3f, empreinte: f32) -> vec3f {
-    let a = materiaux[8u * m + 4u];
+    let a = materiaux[12u * m + 4u];
     if a.x < 0.0 {
         return n;
     }
@@ -341,7 +341,7 @@ fn relief(m: u32, j: Projection, n: vec3f, empreinte: f32) -> vec3f {
         let t = carte(m, 4u, j.uv, empreinte).xyz * 2.0 - 1.0;
         return normalize(mix(n, normalize(j.u * t.x + j.v * t.y + n * max(t.z, 0.05)), clamp(a.y, 0.0, 1.0)));
     }
-    let pas = max(materiaux[8u * m + 5u].xy, vec2f(1.0)) / 1024.0;
+    let pas = max(materiaux[12u * m + 5u].xy, vec2f(1.0)) / 1024.0;
     let h0 = carte(m, 4u, j.uv, empreinte).r;
     let hx = carte(m, 4u, j.uv + vec2f(pas.x, 0.0), empreinte).r;
     let hy = carte(m, 4u, j.uv + vec2f(0.0, pas.y), empreinte).r;
@@ -436,21 +436,34 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         var metal = 0.0;
         var emission = 0.0;
         var indice = 1.5;
+        // lumière émise (avant le facteur commun) : albédo × émission, ou image d'émission
+        var emission_couleur = vec3f(-1.0);
         let m = bitcast<u32>(positions[3u * k + 1u].w);
         if m > 0u {
-            let a0 = materiaux[8u * (m - 1u)];
-            let a1 = materiaux[8u * (m - 1u) + 1u];
+            let a0 = materiaux[12u * (m - 1u)];
+            let a1 = materiaux[12u * (m - 1u) + 1u];
             if a0.x >= 0.0 {
                 albedo = a0.xyz;
             }
             rugosite = a0.w;
-            let a2 = materiaux[8u * (m - 1u) + 2u];
+            let a2 = materiaux[12u * (m - 1u) + 2u];
             let empreinte = largeur + x.t * etendue;
             let j = projection(k, p, nv);
             if a2.x >= 0.0 {
                 albedo = mix(albedo, lineaire(carte(m - 1u, 2u, j.uv, empreinte).rgb * a0.rgb), a2.y);
             }
             n = relief(m - 1u, j, n, empreinte);
+            // rugosité en image (scene.wgsl : mélange selon l'intensité)
+            let a8 = materiaux[12u * (m - 1u) + 8u];
+            if a8.x >= 0.0 {
+                rugosite = clamp(mix(rugosite, carte(m - 1u, 8u, j.uv, empreinte).r, a8.y), 0.02, 1.0);
+            }
+            // émission en image : couleur de l'image à la place de l'albédo, luminance du
+            // matériau (1 sans luminance, comme le rendu par trame)
+            let a10 = materiaux[12u * (m - 1u) + 10u];
+            if a10.x >= 0.0 {
+                emission_couleur = lineaire(carte(m - 1u, 10u, j.uv, empreinte).rgb) * a10.y * select(1000.0, a1.z, a1.z > 0.0);
+            }
             metal = a1.x;
             emission = a1.z;
             indice = max(a1.w, 1.0);
@@ -464,7 +477,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             }
         }
         let ecart = max(1e-3, length(p) * 2e-6);
-        lumiere += debit * albedo * emission * 4.0;
+        if emission_couleur.x < 0.0 {
+            emission_couleur = albedo * emission;
+        }
+        // luminance en cd/m² : 1000 cd/m² comme pleine luminosité du rendu par trame,
+        // un peu au-dessus d'une face blanche au soleil
+        lumiere += debit * emission_couleur * (4.0 / 1000.0);
         if rebond == 0u {
             lumiere_directe = lumiere;
         }

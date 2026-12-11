@@ -341,13 +341,13 @@ impl Traceur {
         if octets > limite {
             return Err(format!("lancer de rayons impossible : {triangles} triangles, {} Mo pour une limite de {} Mo de la carte graphique", octets >> 20, limite >> 20));
         }
-        // matériaux, un par apparence, 8 vec4 : couleur (linéaire ; négative : celle du
+        // matériaux, un par apparence, 12 vec4 : couleur (linéaire ; négative : celle du
         // sommet ; avec une texture : teinte sRGB qui la multiplie), rugosité ; métal,
-        // transparence, émission, indice ; puis trois cartes (couleur, relief ou normales,
-        // découpe), deux vec4 chacune : couche (négative : aucune), intensité (relief :
+        // transparence, émission, indice ; puis cinq cartes (couleur, relief ou normales,
+        // découpe, rugosité, émission), deux vec4 chacune : couche (négative : aucune), intensité (relief :
         // profondeur en mm × intensité), drapeaux (1 inversion, 4 normales), rotation ;
         // taille (mm) et décalage
-        let mut materiaux: Vec<[[f32; 4]; 8]> = Vec::new();
+        let mut materiaux: Vec<[[f32; 4]; 12]> = Vec::new();
         let mut couches: Vec<String> = Vec::new();
         let mut images: Vec<Arc<Vec<Vec<u8>>>> = Vec::new();
         let mut couche_de = |t: &modele::Texture, lues: &mut HashMap<String, Option<Arc<Vec<Vec<u8>>>>>| {
@@ -386,13 +386,25 @@ impl Traceur {
             {
                 relief = carte(k, t, t.profondeur.max(2.0) as f32 * t.intensite, 0.0);
             }
-            let mut decoupe = aucune;
-            if let Some(t) = a.textures.get(&CarteTexture::Decoupe)
-                && let Some(k) = couche_de(t, &mut self.lues)
-            {
-                decoupe = carte(k, t, t.intensite, 0.0);
-            }
-            materiaux.push([[c[0], c[1], c[2], a.rugosite], [a.metallique, a.transparence, a.emission, a.refraction], couleur[0], couleur[1], relief[0], relief[1], decoupe[0], decoupe[1]]);
+            let mut simple = |carte_: CarteTexture| match a.textures.get(&carte_) {
+                Some(t) => couche_de(t, &mut self.lues).map_or(aucune, |k| carte(k, t, t.intensite, 0.0)),
+                None => aucune,
+            };
+            let [decoupe, rugosite, emission] = [CarteTexture::Decoupe, CarteTexture::Rugosite, CarteTexture::Emission].map(&mut simple);
+            materiaux.push([
+                [c[0], c[1], c[2], a.rugosite],
+                [a.metallique, a.transparence, a.emission, a.refraction],
+                couleur[0],
+                couleur[1],
+                relief[0],
+                relief[1],
+                decoupe[0],
+                decoupe[1],
+                rugosite[0],
+                rugosite[1],
+                emission[0],
+                emission[1],
+            ]);
         }
         if couches != self.couches {
             self.images = apparences::couches_images(&self.device, &self.queue, &images);
