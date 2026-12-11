@@ -61,6 +61,8 @@ const RAYON_SOLEIL = 0.012;
 const PLAFOND = 30.0;
 
 var<private> graine: u32;
+// albédo du guide déjà ajouté pour l'échantillon en cours
+var<private> guide_fait: bool;
 
 fn pcg(v: u32) -> u32 {
     let s = v * 747796405u + 2891336453u;
@@ -349,6 +351,13 @@ fn relief(m: u32, j: Projection, n: vec3f, empreinte: f32) -> vec3f {
     return normalize(n - j.u * gr.x - j.v * gr.y);
 }
 
+fn guide_albedo_une_fois(i: u32, a: vec3f) {
+    if !guide_fait {
+        guide_fait = true;
+        guide_albedo(i, a);
+    }
+}
+
 fn guide_albedo(i: u32, a: vec3f) {
     var g = vec4f(a, 1.0);
     if r.echantillon > 0u {
@@ -397,14 +406,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var lumiere_directe = vec3f(0.0);
     // dernier rebond spéculaire (ou rayon de la caméra) : le disque du soleil compte
     var miroir = true;
-    for (var rebond = 0u; rebond <= r.rebonds; rebond++) {
+    // rayon primaire : de la caméra, à travers les vitrages traversés tout droit ; sa
+    // première surface opaque (ou le ciel) guide le débruitage et garde son éclairage
+    // direct net (l'intérieur vu à travers une baie n'est pas flouté comme la vitre)
+    var primaire = true;
+    guide_fait = false;
+    // distance parcourue par le rayon primaire (guide)
+    var parcours = 0.0;
+    var rebond = 0u;
+    // traversées de vitrage sans rebond : 8 au plus (double vitrage : 4 faces)
+    for (var etape = 0u; etape <= r.rebonds + 8u && rebond <= r.rebonds; etape++) {
         var x = Impact(1e30, 0xffffffffu, 0.0, 0.0);
         if r.scene != 0u {
             x = tracer(o, d, 1e30, false, vec2f(largeur, etendue));
         }
         if x.tri == 0xffffffffu {
-            if rebond == 0u {
-                guide_albedo(i, vec3f(1.0));
+            if primaire {
+                guide_albedo_une_fois(i, vec3f(1.0));
                 if r.echantillon == 0u {
                     guide[2u * i] = vec4f(0.0, 0.0, 0.0, -1.0);
                 }
@@ -414,7 +432,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
                 c += couleur_soleil() / (PI * RAYON_SOLEIL * RAYON_SOLEIL) * 0.02;
             }
             lumiere += debit * c;
-            if rebond == 0u {
+            if primaire {
                 lumiere_directe = lumiere;
             }
             break;
@@ -469,11 +487,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             indice = max(a1.w, 1.0);
         }
         let transp = transparence(k);
-        if rebond == 0u {
-            // vitrage : rien à séparer (la couleur vient de ce qui est derrière)
-            guide_albedo(i, select(albedo, vec3f(1.0), transp > 0.0));
+        if primaire && transp == 0.0 {
+            guide_albedo_une_fois(i, albedo);
             if r.echantillon == 0u {
-                guide[2u * i] = vec4f(octaedre(n), dot(n, p), x.t);
+                guide[2u * i] = vec4f(octaedre(n), dot(n, p), parcours + x.t);
             }
         }
         let ecart = max(1e-3, length(p) * 2e-6);
@@ -483,7 +500,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         // luminance en cd/m² : 1000 cd/m² comme pleine luminosité du rendu par trame,
         // un peu au-dessus d'une face blanche au soleil
         lumiere += debit * emission_couleur * (4.0 / 1000.0);
-        if rebond == 0u {
+        if primaire {
             lumiere_directe = lumiere;
         }
         // vitrage : la lumière traverse (teintée), un peu de reflet
@@ -493,18 +510,50 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - cosi, 5.0);
         // Choisir la réflexion de surface avant la transmission pour ne pas
         // multiplier deux fois la probabilité de Fresnel sur une vitre.
-        if transp > 0.0 && hasard() < luminance(fresnel) {
+        // premier échantillon d'un pixel : le rayon primaire traverse toujours, pour que
+        // le guide (écrit à cet échantillon) soit celui de ce qui est derrière la vitre
+        let traverse_guide = primaire && r.echantillon == 0u;
+        // reflet du rayon primaire sur une vitre : s'il part vers le ciel, sa part est
+        // ajoutée telle quelle et le rayon traverse (pas de tirage reflet / intérieur,
+        // source du grain : ciel clair contre intérieur sombre) ; sinon tirage
+        var reflet_compte = false;
+        if transp > 0.0 && primaire {
+            let dir = normalize(reflect(d, n) + dans_sphere() * rugosite * rugosite);
+            if dot(dir, ng) > 0.0 && tracer(p + ng * ecart, dir, 1e30, false, vec2f(0.0, 0.002)).tri == 0xffffffffu {
+                let part = luminance(fresnel);
+                var c = ciel(dir);
+                if rugosite < 0.25 && soleil_visible() && dot(dir, r.soleil.xyz) > cos(RAYON_SOLEIL) {
+                    c += couleur_soleil() / (PI * RAYON_SOLEIL * RAYON_SOLEIL) * 0.02;
+                }
+                lumiere += debit * part * c;
+                debit *= 1.0 - part;
+                reflet_compte = true;
+            }
+        }
+        if transp > 0.0 && !traverse_guide && !reflet_compte && hasard() < luminance(fresnel) {
+            if primaire {
+                // reflet de la vitre : rien à séparer, filtré avec ce qui est derrière
+                guide_albedo_une_fois(i, vec3f(1.0));
+                primaire = false;
+            }
             let reflet = reflect(d, n);
             let dir = normalize(reflet + dans_sphere() * rugosite * rugosite);
             d = select(reflect(d, ng), dir, dot(dir, ng) > 0.0);
             o = p + ng * ecart;
             miroir = rugosite < 0.25;
+            rebond += 1u;
             continue;
         }
-        if transp > 0.0 && hasard() < transp {
+        if transp > 0.0 && (traverse_guide || hasard() < transp) {
+            // traversée tout droit : ni rebond ni fin du rayon primaire
             debit *= mix(vec3f(1.0), albedo, 0.35);
             o = p - ng * ecart;
+            parcours += x.t;
             continue;
+        }
+        if primaire && transp > 0.0 {
+            // vitrage diffusant : la vitre elle-même est la surface vue
+            guide_albedo_une_fois(i, albedo);
         }
         let specularite = clamp(mix(luminance(fresnel) * (1.0 - 0.6 * rugosite), 1.0, metal), 0.0, 1.0);
         if transp == 0.0 && hasard() < specularite {
@@ -526,7 +575,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
                     let obstacle = tracer(p + ng * ecart, l, 1e30, true, vec2f(0.0, 0.002));
                     if obstacle.tri == 0xffffffffu {
                         lumiere += debit * albedo * couleur_soleil() * c / PI * PI * 0.5;
-                        if rebond == 0u {
+                        if primaire {
                             lumiere_directe = lumiere;
                         }
                     }
@@ -543,14 +592,24 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             largeur = 0.0;
             o = p + ng * ecart;
         }
+        primaire = false;
+        rebond += 1u;
         // roulette russe après deux rebonds
-        if rebond >= 2u {
+        if rebond >= 3u {
             let q = clamp(max(debit.x, max(debit.y, debit.z)), 0.05, 0.95);
             if hasard() > q {
                 break;
             }
             debit /= q;
         }
+    }
+    // rayon primaire perdu dans trop de vitrages : guide comme pour le ciel
+    if !guide_fait {
+        guide_albedo(i, vec3f(1.0));
+        if r.echantillon == 0u {
+            guide[2u * i] = vec4f(0.0, 0.0, 0.0, -1.0);
+        }
+        lumiere_directe = lumiere;
     }
     let dir = min(lumiere_directe, vec3f(PLAFOND));
     lumiere = dir + min(lumiere - lumiere_directe, vec3f(PLAFOND));
