@@ -28,9 +28,11 @@ struct Reglages {
 @group(0) @binding(2) var<storage, read> positions: array<vec4f>;
 // normales des trois sommets (snorm8 × 3)
 @group(0) @binding(3) var<storage, read> normales: array<vec4u>;
-// quatre vec4 par matériau : couleur (linéaire, négative : celle du sommet ; avec une
-// texture : teinte sRGB), rugosité ; métal, transparence, émission ; texture : couche
-// (négative : aucune), intensité, inversion, rotation ; taille (mm), décalage (mm)
+// huit vec4 par matériau : couleur (linéaire, négative : celle du sommet ; avec une
+// texture : teinte sRGB), rugosité ; métal, transparence, émission, indice ; puis trois
+// cartes (couleur, relief ou normales, découpe), deux vec4 chacune : couche (négative :
+// aucune), intensité (relief : profondeur en mm), drapeaux (1 inversion, 4 normales),
+// rotation ; taille (mm), décalage (mm)
 @group(0) @binding(4) var<storage, read> materiaux: array<vec4f>;
 // par pixel (n pixels) : somme des échantillons [0, n) ; éclairage direct du premier
 // impact (soleil, émission ; ciel pour un pixel de ciel), accumulé de même et gardé net
@@ -193,13 +195,35 @@ fn transparence(k: u32) -> f32 {
     let alpha = f32(bitcast<u32>(positions[3u * k].w) >> 24u) / 255.0;
     var t = 1.0 - alpha;
     if m > 0u {
-        t = max(t, materiaux[4u * (m - 1u) + 1u].y);
+        t = max(t, materiaux[8u * (m - 1u) + 1u].y);
     }
     return t;
 }
 
-// premier triangle touché ; `ombre` : premier obstacle opaque, sans le plus proche
-fn tracer(o: vec3f, d: vec3f, tmax: f32, ombre: bool) -> Impact {
+// Normale interpolée du triangle k aux coordonnées barycentriques (u, v).
+fn normale_sommets(k: u32, u: f32, v: f32) -> vec3f {
+    let p0 = positions[3u * k].xyz;
+    let ng = normalize(cross(positions[3u * k + 1u].xyz - p0, positions[3u * k + 2u].xyz - p0));
+    return normalize(normale(normales[k].x) * (1.0 - u - v) + normale(normales[k].y) * u + normale(normales[k].z) * v + ng * 1e-4);
+}
+
+// Point du triangle k retiré par la découpe de son matériau (noir : retiré), même seuil
+// que le rendu par trame (`seuil_decoupe`) ; `empreinte` : largeur du rayon (m).
+fn decoupe(k: u32, p: vec3f, u: f32, v: f32, empreinte: f32) -> bool {
+    let m = bitcast<u32>(positions[3u * k + 1u].w);
+    if m == 0u || materiaux[8u * (m - 1u) + 6u].x < 0.0 {
+        return false;
+    }
+    let j = projection(k, p, normale_sommets(k, u, v));
+    let c = carte(m - 1u, 6u, j.uv, empreinte);
+    let lod = c.w;
+    let seuil = 0.5 * (1.0 - clamp((lod - 2.0) * 0.1, 0.0, 0.55));
+    return mix(1.0, c.r, materiaux[8u * (m - 1u) + 6u].y) < seuil;
+}
+
+// premier triangle touché ; `ombre` : premier obstacle opaque, sans le plus proche ;
+// `empreinte` : largeur du rayon à l'origine et par mètre parcouru (découpes)
+fn tracer(o: vec3f, d: vec3f, tmax: f32, ombre: bool, empreinte: vec2f) -> Impact {
     var res = Impact(tmax, 0xffffffffu, 0.0, 0.0);
     let inv = 1.0 / select(d, vec3f(1e-12), abs(d) < vec3f(1e-12));
     var pile: array<u32, 40>;
@@ -242,6 +266,9 @@ fn tracer(o: vec3f, d: vec3f, tmax: f32, ombre: bool) -> Impact {
                 if ombre && transparence(k) > 0.5 {
                     continue;
                 }
+                if decoupe(k, o + d * x.x, x.y, x.z, empreinte.x + x.x * empreinte.y) {
+                    continue;
+                }
                 res = Impact(x.x, k, x.y, x.z);
                 if ombre {
                     return res;
@@ -252,38 +279,74 @@ fn tracer(o: vec3f, d: vec3f, tmax: f32, ombre: bool) -> Impact {
     return res;
 }
 
-// Couleur (linéaire) de la carte de couleur du matériau `m` au point `p` du triangle `k`,
-// projection et calage du rendu par trame (scene.wgsl : `uv_place`, `carte`) ;
-// `empreinte` : largeur du rayon au point (m), pour le niveau de mipmap.
-fn couleur_texture(k: u32, m: u32, p: vec3f, nv: vec3f, empreinte: f32) -> vec3f {
-    let a0 = materiaux[4u * m];
-    let a2 = materiaux[4u * m + 2u];
-    let a3 = materiaux[4u * m + 3u];
+// Projection des textures au point `p` du triangle `k` (scene.wgsl : `uv_place`) :
+// coordonnées (mm) dans le plan de la face et axes du monde correspondants (relief).
+struct Projection {
+    uv: vec2f,
+    u: vec3f,
+    v: vec3f,
+}
+
+fn projection(k: u32, p: vec3f, nv: vec3f) -> Projection {
     let pl = places[k];
     // normale de projection : celle de la face si le placement est connu (orientée comme
     // celle des sommets), sinon celle des sommets
     var nuv = nv;
-    if any(pl.zw != vec2f(0.0)) {
+    let place = any(pl.zw != vec2f(0.0));
+    if place {
         let p0 = positions[3u * k].xyz;
         let f = normalize(cross(positions[3u * k + 1u].xyz - p0, positions[3u * k + 2u].xyz - p0));
         nuv = select(-f, f, dot(f, nv) >= 0.0);
     }
-    var uvm = select(vec2f(dot(p, normalize(vec3f(-nuv.y, nuv.x, 0.0) + vec3f(1e-6, 0.0, 0.0))), p.z), p.xy, abs(nuv.z) > 0.7);
-    if any(pl.zw != vec2f(0.0)) {
+    let horizontal = abs(nuv.z) > 0.7;
+    let h = normalize(vec3f(-nuv.y, nuv.x, 0.0) + vec3f(1e-6, 0.0, 0.0));
+    var eu = select(h, vec3f(1.0, 0.0, 0.0), horizontal);
+    var ev = select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), horizontal);
+    var uvm = vec2f(dot(p, eu), dot(p, ev));
+    if place {
         let e = uvm - pl.xy;
         uvm = vec2f(dot(e, pl.zw), dot(e, vec2f(-pl.w, pl.z)));
+        let u2 = eu * pl.z + ev * pl.w;
+        ev = ev * pl.z - eu * pl.w;
+        eu = u2;
     }
-    let uv = uvm * 1000.0;
-    let c = cos(a2.w);
-    let s = sin(a2.w);
-    let taille = max(a3.xy, vec2f(1.0));
-    let q = mat2x2f(c, -s, s, c) * (uv - a3.zw) / taille;
+    return Projection(uvm * 1000.0, eu, ev);
+}
+
+// Carte j (2 : couleur, 4 : relief, 6 : découpe) du matériau m au point uv (mm), niveau
+// de mipmap selon l'empreinte du rayon (m) ; w : niveau.
+fn carte(m: u32, j: u32, uv: vec2f, empreinte: f32) -> vec4f {
+    let a = materiaux[8u * m + j];
+    let b = materiaux[8u * m + j + 1u];
+    let c = cos(a.w);
+    let s = sin(a.w);
+    let taille = max(b.xy, vec2f(1.0));
+    let q = mat2x2f(c, -s, s, c) * (uv - b.zw) / taille;
     let niveau = clamp(log2(empreinte * 1000.0 / max(taille.x, taille.y) * 1024.0), 0.0, 10.0);
-    var t = textureSampleLevel(textures, echantillonneur, vec2f(q.x, 1.0 - q.y), i32(a2.x), niveau).rgb;
-    if a2.z > 0.5 {
+    var t = textureSampleLevel(textures, echantillonneur, vec2f(q.x, 1.0 - q.y), i32(a.x), niveau).rgb;
+    if (u32(a.z + 0.5) & 1u) != 0u {
         t = 1.0 - t;
     }
-    return lineaire(t * a0.rgb);
+    return vec4f(t, niveau);
+}
+
+// Normale perturbée par la carte de relief ou de normales du matériau m (scene.wgsl :
+// pente de la hauteur sur un texel, ou normales dans le repère de la projection).
+fn relief(m: u32, j: Projection, n: vec3f, empreinte: f32) -> vec3f {
+    let a = materiaux[8u * m + 4u];
+    if a.x < 0.0 {
+        return n;
+    }
+    if (u32(a.z + 0.5) & 4u) != 0u {
+        let t = carte(m, 4u, j.uv, empreinte).xyz * 2.0 - 1.0;
+        return normalize(mix(n, normalize(j.u * t.x + j.v * t.y + n * max(t.z, 0.05)), clamp(a.y, 0.0, 1.0)));
+    }
+    let pas = max(materiaux[8u * m + 5u].xy, vec2f(1.0)) / 1024.0;
+    let h0 = carte(m, 4u, j.uv, empreinte).r;
+    let hx = carte(m, 4u, j.uv + vec2f(pas.x, 0.0), empreinte).r;
+    let hy = carte(m, 4u, j.uv + vec2f(0.0, pas.y), empreinte).r;
+    let gr = vec2f(hx - h0, hy - h0) / pas * a.y;
+    return normalize(n - j.u * gr.x - j.v * gr.y);
 }
 
 fn guide_albedo(i: u32, a: vec3f) {
@@ -337,7 +400,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     for (var rebond = 0u; rebond <= r.rebonds; rebond++) {
         var x = Impact(1e30, 0xffffffffu, 0.0, 0.0);
         if r.scene != 0u {
-            x = tracer(o, d, 1e30, false);
+            x = tracer(o, d, 1e30, false, vec2f(largeur, etendue));
         }
         if x.tri == 0xffffffffu {
             if rebond == 0u {
@@ -359,8 +422,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let k = x.tri;
         let p0 = positions[3u * k].xyz;
         let ng0 = normalize(cross(positions[3u * k + 1u].xyz - p0, positions[3u * k + 2u].xyz - p0));
-        let w = 1.0 - x.u - x.v;
-        let nv = normalize(normale(normales[k].x) * w + normale(normales[k].y) * x.u + normale(normales[k].z) * x.v + ng0 * 1e-4);
+        let nv = normale_sommets(k, x.u, x.v);
         var n = nv;
         let p = o + d * x.t;
         // faces tournées vers le rayon
@@ -376,16 +438,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         var indice = 1.5;
         let m = bitcast<u32>(positions[3u * k + 1u].w);
         if m > 0u {
-            let a0 = materiaux[4u * (m - 1u)];
-            let a1 = materiaux[4u * (m - 1u) + 1u];
+            let a0 = materiaux[8u * (m - 1u)];
+            let a1 = materiaux[8u * (m - 1u) + 1u];
             if a0.x >= 0.0 {
                 albedo = a0.xyz;
             }
             rugosite = a0.w;
-            let a2 = materiaux[4u * (m - 1u) + 2u];
+            let a2 = materiaux[8u * (m - 1u) + 2u];
+            let empreinte = largeur + x.t * etendue;
+            let j = projection(k, p, nv);
             if a2.x >= 0.0 {
-                albedo = mix(albedo, couleur_texture(k, m - 1u, p, nv, largeur + x.t * etendue), a2.y);
+                albedo = mix(albedo, lineaire(carte(m - 1u, 2u, j.uv, empreinte).rgb * a0.rgb), a2.y);
             }
+            n = relief(m - 1u, j, n, empreinte);
             metal = a1.x;
             emission = a1.z;
             indice = max(a1.w, 1.0);
@@ -440,7 +505,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
                 let l = cone(r.soleil.xyz, RAYON_SOLEIL);
                 let c = dot(n, l);
                 if c > 0.0 && dot(ng, l) > 0.0 {
-                    let obstacle = tracer(p + ng * ecart, l, 1e30, true);
+                    let obstacle = tracer(p + ng * ecart, l, 1e30, true, vec2f(0.0, 0.002));
                     if obstacle.tri == 0xffffffffu {
                         lumiere += debit * albedo * couleur_soleil() * c / PI * PI * 0.5;
                         if rebond == 0u {

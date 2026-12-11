@@ -54,6 +54,7 @@ Le plus récent en premier. Les numéros « n° » sont ceux de la feuille de ro
 
 | Date | Fait | Commit | Vérification |
 |---|---|---|---|
+| 11/12/2026 | Traceur : cartes de relief (pente de la hauteur) et de normales, découpes (rayons de caméra, de rebond et d'ombre ; même seuil que le rendu par trame) ; matériaux en 8 vec4 (trois cartes : couleur, relief ou normales, découpe) | ce commit | `cargo check --workspace --tests`, tests moteur3d (shader validé par naga), clippy ; rendus BIMluce sous Vulkan logiciel : tôle perforée trouée et ombre perforée, relief des joints de briques visible mais discret ; aucun GPU réel |
 | 10/12/2026 | Vitrage architectural neutre en lecture et conversion Revit pour les noms contenant « verre » ; le traceur utilise l’indice du matériau dans la réflexion de Fresnel | ce commit | Vérification du workspace, tests du nom et du traceur, panneau témoin dans l’îlot sous Vulkan logiciel ; aucun fichier RVT réel essayé |
 | 10/12/2026 | BIMedit : aperçu progressif en vue 3D (4e20a91), réflexion de Fresnel du vitrage et bouquets de feuilles en relief ; exclusion des volumes réservés au style graphique | ce commit | Vérification du workspace et de ses tests par cargo check, tests du traceur et du générateur végétal, vue de rue de l’îlot sous Vulkan logiciel |
 | 09/12/2026 | Traceur : boucles de la découpe SAH et du test par itérateurs (lint `needless_range_loop` de clippy 1.100, CI rouge depuis 4469003) | ce commit | `cargo clippy --workspace --tests -D warnings` avec clippy 1.100.1 ; `cargo test -p moteur3d traceur` |
