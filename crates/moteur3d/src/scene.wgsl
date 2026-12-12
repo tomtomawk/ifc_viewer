@@ -231,7 +231,7 @@ fn vs_trait(s: Segment, @builtin(vertex_index) i: u32) -> Varie {
 
 // Herbe en volume : la surface redessinée en couches (une instance par couche) jusqu'à
 // la hauteur des brins ; chaque couche ne garde que la tranche des brins à sa hauteur.
-const COUCHES_HERBE: u32 = 20u;
+
 
 struct VarieHerbe {
     @builtin(position) clip: vec4f,
@@ -251,7 +251,7 @@ fn vs_herbe(s: Sommet, @builtin(instance_index) i: u32) -> VarieHerbe {
     if rang_valide(rang) {
         h = apparences[rang * 22 + 2].y * 0.001;
     }
-    let f = (f32(i) + 1.0) / f32(COUCHES_HERBE);
+    let f = (f32(i) + 1.0) / g.echantillon.z;
     let n = normalize(s.normale.xyz);
     let p = s.pos + n * h * f;
     o.pos = p;
@@ -302,22 +302,22 @@ fn brin_herbe(uv: vec2f, taille: f32, j: f32, voisin: bool, touffe: f32, f: f32,
     // jusqu'ici
     let cellule = floor(q0) - select(vec2f(0.0), round(axe_r), voisin);
     let local = q0 - cellule - 0.5;
-    let g = cellule + vec2f(17.3, 5.9) * j;
-    let hb = (0.35 + 0.65 * hachage(g + vec2f(2.7, 9.1))) * (0.6 + 0.55 * touffe);
+    let graine = cellule + vec2f(17.3, 5.9) * j;
+    let hb = (0.35 + 0.65 * hachage(graine + vec2f(2.7, 9.1))) * (0.6 + 0.55 * touffe);
     b.t = f / hb;
     if b.t > haut {
         return b;
     }
-    let a = hachage(g + vec2f(3.9, 4.4)) * 6.2832;
+    let a = hachage(graine + vec2f(3.9, 4.4)) * 6.2832;
     let large = vec2f(cos(a), sin(a));
     let plat = vec2f(-large.y, large.x);
-    let pied = (vec2f(hachage(g + vec2f(1.3, 6.1)), hachage(g + vec2f(8.4, 2.2))) - 0.5) * 0.5;
-    let courbe = (hachage(g + vec2f(7.1, 3.3)) - 0.5) * 0.6 * b.t * b.t;
+    let pied = (vec2f(hachage(graine + vec2f(1.3, 6.1)), hachage(graine + vec2f(8.4, 2.2))) - 0.5) * 0.5;
+    let courbe = (hachage(graine + vec2f(7.1, 3.3)) - 0.5) * 0.6 * b.t * b.t;
     var d = local - pied - plat * courbe;
     if lg > 1e-4 {
         let s = clamp(dot(d, axe_r), 0.0, lg);
         d -= axe_r * s;
-        b.t = (f + s / max(par_couche, 1e-4) / f32(COUCHES_HERBE)) / hb;
+        b.t = (f + s / max(par_couche, 1e-4) / g.echantillon.z) / hb;
     }
     if b.t >= 1.0 || b.t > haut {
         return b;
@@ -329,7 +329,7 @@ fn brin_herbe(uv: vec2f, taille: f32, j: f32, voisin: bool, touffe: f32, f: f32,
     let inv = transpose(rot);
     b.plat = inv * plat;
     b.pied = inv * (cellule + 0.5 + pied - vec2f(0.37, 0.71) * j) * taille;
-    b.teinte = hachage(g + vec2f(5.3, 1.7));
+    b.teinte = hachage(graine + vec2f(5.3, 1.7));
     return b;
 }
 
@@ -343,6 +343,8 @@ fn fs_herbe(e: VarieHerbe) -> @location(0) vec4f {
     let k = e.rang * 22;
     let regard = select(e.pos - g.eye.xyz, passe.view_dir.xyz, g.eye.w > 0.5);
     let dist = length(e.pos - g.eye.xyz);
+    let portee = select(32.0, 14.0, g.echantillon.w > 0.5);
+    if dist >= portee { discard; }
     // cellules de 20 mm près de la caméra (trois réseaux : environ 7 500 brins par m²) ; au
     // loin la cellule double par niveau (jusqu'à 160 mm) pour couvrir au moins 6 pixels,
     // passage d'un niveau au suivant tramé cellule par cellule (pas de couture nette)
@@ -354,7 +356,7 @@ fn fs_herbe(e: VarieHerbe) -> @location(0) vec4f {
     let niveau = niveau0 + select(0.0, 1.0, hachage(floor(uv / (20.0 * exp2(niveau0))) + vec2f(4.2, 8.6)) < niveau_f - niveau0);
     let taille = 20.0 * exp2(niveau);
     // brins effacés quand la cellule couvre moins de 3 pixels (pas de moiré), et au loin
-    let fondu = (1.0 - smoothstep(0.17, 0.35, empreinte / taille)) * (1.0 - smoothstep(30.0, 60.0, dist));
+    let fondu = (1.0 - smoothstep(0.17, 0.35, empreinte / taille)) * (1.0 - smoothstep(portee * 0.5, portee, dist));
     if e.fraction > fondu {
         discard;
     }
@@ -363,7 +365,7 @@ fn fs_herbe(e: VarieHerbe) -> @location(0) vec4f {
     var par_couche = 0.0;
     let horiz = length(regard.xy);
     if sol && horiz > 1e-6 {
-        let ecart = apparences[k + 2].y / f32(COUCHES_HERBE);
+        let ecart = apparences[k + 2].y / g.echantillon.z;
         axe = regard.xy / horiz;
         par_couche = ecart / taille / max(abs(regard.z) / horiz, 0.05);
     }
@@ -813,8 +815,10 @@ fn densite_volume(p: vec3f, c: Couche, epaisseur: f32, detail: f32) -> f32 {
     var f = champ_nuages(p.xy + w * grand * 0.8, c, max(detail, 0.0) / c.cellule, 4);
     f += (bruit3(p / (c.cellule * 0.3) + vec3f(1.7, 4.2, 9.3)) - 0.5) * 0.18;
     let coeur = clamp((f - seuil_nuages(c)) / (c.bord + 0.12), 0.0, 1.0);
-    // base plate, sommet en dôme (seuls les cœurs montent haut)
-    let profil = smoothstep(0.0, 0.06, h) * (1.0 - smoothstep(0.25, 1.0, h));
+    // Base ondulée, sommet en dôme (seuls les cœurs montent haut)
+    // Le même bruit que celui du contour décale la condensation à la base.
+    let base = 0.035 + 0.065 * w.x;
+    let profil = smoothstep(base, base + 0.085, h) * (1.0 - smoothstep(0.25, 1.0, h));
     var dens = clamp(coeur - (1.0 - profil), 0.0, 1.0);
     if dens <= 0.0 || detail < 0.0 {
         return dens;
@@ -875,8 +879,12 @@ fn nuages_volume(d: vec3f, li: Lumiere, empreinte: f32, decalage: f32) -> vec4f 
         // diffusion multiple approchée : une part de la lumière traverse plus loin
         let soleil = e_soleil * phase * (exp(-tau) + 0.35 * exp(-tau * 0.2));
         let h = clamp((p.z - c.altitude) / epaisseur, 0.0, 1.0);
-        let ciel = li.e_ciel * mix(0.45, 1.0, h);
-        let l = 0.85 * (soleil + ciel) / 3.14159265;
+        // Le bas du volume reçoit moins de ciel. Les bords éclairés à
+        // contre-jour diffusent davantage que le cœur dense.
+        let ouverture = mix(0.23, 1.0, smoothstep(0.0, 0.85, h)) * mix(0.72, 1.0, exp(-tau));
+        let ciel = li.e_ciel * vec3f(0.91, 0.96, 1.0) * ouverture;
+        let lisere = 0.42 * smoothstep(0.55, 1.0, cos_t) * exp(-tau) * (1.0 - dens);
+        let l = 0.85 * (soleil * (1.0 + lisere) + ciel) / 3.14159265;
         let a = 1.0 - exp(-dens * sigma * dt);
         // perspective aérienne
         let voile = exp(-t / 28000.0);
@@ -1023,13 +1031,14 @@ fn fs_ciel(e: VarieCiel) -> @location(0) vec4f {
 // linéaire) et la confiance (0 : rien trouvé, bords de l'image estompés).
 fn reflet_ecran(p: vec3f, r: vec3f) -> vec4f {
     let taille = vec2f(textureDimensions(t_profondeur_lue));
-    var pas = 0.15;
+    let rapide = g.echantillon.w > 0.5;
+    var pas = select(0.15, 0.25, rapide);
     var q = p + r * 0.05;
     var precedent = q;
-    for (var i = 0; i < 64; i++) {
+    for (var i = 0; i < select(64, 24, rapide); i++) {
         precedent = q;
         q += r * pas;
-        pas *= 1.09;
+        pas *= select(1.09, 1.22, rapide);
         let c = passe.mvp * vec4f(q, 1.0);
         if c.w <= 1e-4 {
             break;
@@ -1264,7 +1273,7 @@ fn effet_apparence(r: i32, pr: Projection, n0: vec3f, n: vec3f, base: vec3f, vd:
         let h0 = carte(k, 3, uv, dx, dy).r;
         let hx = carte(k, 3, uv + vec2f(pas.x, 0.0), dx, dy).r;
         let hy = carte(k, 3, uv + vec2f(0.0, pas.y), dx, dy).r;
-        let gr = vec2f(hx - h0, hy - h0) / pas * max(p2.x, 2.0) * intensite(k, 3);
+        let gr = vec2f(hx - h0, hy - h0) / pas * max(p2.x, 0.01) * intensite(k, 3);
         e.n = normalize(e.n - u * gr.x - v * gr.y);
     }
     if a_carte(k, 4) {
@@ -1424,6 +1433,17 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
             let e_n = li.e_ciel * (0.5 + 0.5 * n.z) + e_sol * (0.5 - 0.5 * n.z);
             let ombre_n = mix(ombre, 1.0, 0.85 * part_couvert());
             eclairement = (li.soleil * ndl * ombre_n * mix(1.0, ao, 0.35) + e_n * ao) * li.k;
+            // Approximation ponctuelle, 500 lux pour une surface blanche de référence.
+            for (var i = 0; i < 16; i += 2) {
+                let src = g.sources[i];
+                if src.w <= 0.0 { break; }
+                let rayon = src.xyz - e.pos;
+                let d2 = max(dot(rayon, rayon), 0.04);
+                if d2 < src.w {
+                    let attenuation = (1.0 - smoothstep(0.5 * src.w, src.w, d2)) / d2;
+                    eclairement += g.sources[i+1].rgb * (ao * max(dot(n, rayon), 0.0) * inverseSqrt(d2) * attenuation / 500.0);
+                }
+            }
             d = 1.0;
         }
     } else if sans_eclairage || blanc {
@@ -1451,19 +1471,22 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
             ciel = radiance_ciel(rv, li, 0.02) * li.k * 3.14159265;
             soleil_reflet = li.soleil * li.k;
         }
-        let f0 = mix(vec3f(0.04), fx.base, fx.metal);
+        let indice = clamp(apparences[e.rang * 22 + 2].z, 1.0, 3.0);
+        let r0 = (indice - 1.0) / (indice + 1.0);
+        let f0 = mix(vec3f(r0 * r0), fx.base, fx.metal);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, vd), 0.0), 5.0);
         let poli = (1.0 - fx.rug) * (1.0 - fx.rug);
         let part = fresnel * poli;
-        let speculaire = mix(vec3f(0.6), f0, fx.metal) * reflet * 2.0 * soleil_reflet;
+        let speculaire = mix(vec3f(min(1.0, 15.0 * r0 * r0)), f0, fx.metal) * reflet * 2.0 * soleil_reflet;
         if fx.alpha < 0.999 {
             // verre : réflexion d'un vitrage (deux faces, couche) plus forte que 4 %, Fresnel ;
             // le reste traverse (transmission teintée), corps du verre presque invisible.
             // Mélange : sortie = c·a + fond·(1 − a), avec a = 1 − transmission.
-            let f0v = 0.12;
+            let f0v = r0 * r0;
             let fv = (f0v + (1.0 - f0v) * pow(1.0 - max(dot(n, vd), 0.0), 5.0)) * poli;
-            // l'intérieur vu à travers un vitrage paraît plus sombre que l'extérieur
-            let transmission = (1.0 - fx.alpha) * (1.0 - fv) * 0.8;
+            // Une vitre fermée traverse deux interfaces. Répartir l'absorption.
+            let corps = 1.0 - sqrt(clamp(1.0 - fx.alpha, 0.0, 1.0));
+            let transmission = (1.0 - corps) * (1.0 - fv);
             a = clamp(1.0 - transmission, 0.02, 1.0);
             // reflets des bâtiments, arbres et sol (calculés à l'écran), ciel ailleurs
             var envir = ciel;
@@ -1473,7 +1496,7 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
                 envir = mix(ciel, ecran.rgb, ecran.a);
             }
             let reflechi = envir * fv * mix(1.0, ao, 0.5) + speculaire * 4.0;
-            c = (reflechi + c * fx.alpha * (1.0 - fv) + fx.emis) / a;
+            c = (reflechi + c * corps * (1.0 - fv) + fx.emis) / a;
         } else {
             c = c * (1.0 - part) + ciel * part * mix(1.0, ao, 0.5) + speculaire + fx.emis;
             a = max(fx.alpha, max(part.r, max(part.g, part.b)));

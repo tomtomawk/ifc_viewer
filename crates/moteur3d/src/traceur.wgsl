@@ -18,6 +18,7 @@ struct Reglages {
     expo_auto: u32,
     // passes du filtre à trous (1 à 3) : l'image affichée lit A (impair) ou B (2)
     passes_filtre: u32,
+    sources: array<vec4f, 16>,
 }
 
 @group(0) @binding(0) var<uniform> r: Reglages;
@@ -599,7 +600,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         // vitrage : la lumière traverse (teintée), un peu de reflet
         let cosi = max(dot(n, -d), 0.0);
         let rapport = (indice - 1.0) / (indice + 1.0);
-        let f0 = mix(vec3f(select(0.04, rapport * rapport, transp > 0.0)), albedo, metal);
+        let f0 = mix(vec3f(rapport * rapport), albedo, metal);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - cosi, 5.0);
         // vitre vue directement : reflet ajouté à chaque échantillon pour sa part de
         // Fresnel (net, sans grain de tirage) ; le rayon continue derrière la vitre, où
@@ -650,6 +651,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             o = p + ng * ecart;
             d = dir;
         } else {
+            // Sources locales : ombre bornée au segment vers la lampe.
+            for (var k = 0; k < 16; k += 2) {
+                let src = r.sources[k];
+                if src.w <= 0.0 { break; }
+                let rayon = src.xyz - p;
+                let d2 = dot(rayon, rayon);
+                if d2 >= src.w || d2 <= ecart * ecart { continue; }
+                let distance = sqrt(d2);
+                let l = rayon / distance;
+                if dot(n, l) <= 0.0 || dot(ng, l) <= 0.0 { continue; }
+                let obstacle = tracer(p + ng * ecart, l, distance - ecart, true, vec2f(0.0, 0.002));
+                if obstacle.tri == 0xffffffffu {
+                    let attenuation = (1.0 - smoothstep(0.5 * src.w, src.w, d2)) / max(d2, 0.04);
+                    lumiere += debit * albedo * r.sources[k+1].rgb * (dot(n,l) * attenuation / 500.0);
+                    if primaire { lumiere_directe = lumiere; }
+                }
+            }
             // soleil direct, rayon d'ombre vers un point du disque
             if soleil_visible() {
                 let l = cone(r.soleil.xyz, RAYON_SOLEIL);

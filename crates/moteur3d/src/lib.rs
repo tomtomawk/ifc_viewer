@@ -12,3 +12,4 @@ pub mod traceur;
 mod placement_surface;
 mod prepasse;
 mod tuiles_motifs;
+pub mod sources;

@@ -92,6 +92,7 @@ struct Globales {
     inv_vp: [f32; 16],
     ciel: [[f32; 4]; 3],
     echantillon: [f32; 4],
+    sources: [[f32; 4]; 16],
 }
 
 #[repr(C)]
@@ -151,6 +152,7 @@ struct Cibles {
 type ImageApparence = (Option<std::time::SystemTime>, Option<Arc<Vec<Vec<u8>>>>);
 
 pub struct Renderer {
+    sources: Vec<crate::sources::Source>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     egui: Arc<egui::mutex::RwLock<egui_wgpu::Renderer>>,
@@ -280,7 +282,7 @@ impl StyleVisuel {
 struct Affichage {
     cibles: Option<Cibles>,
     texture: Option<egui::TextureId>,
-    image: Option<(FrameParams, u32, u32)>,
+    image: Option<(FrameParams, u32, u32, bool)>,
 }
 
 /// Réglages du ciel physique d'une image.
@@ -357,7 +359,14 @@ fn v4(v: Vec3, w: f32) -> [f32; 4] {
 /// Plan neutre : tout est gardé.
 const NEUTRE: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
+fn couches_herbe(navigation: bool) -> u32 { if navigation { 4 } else { 12 } }
+
 impl Renderer {
+    pub fn upload_sources(&mut self, sources: &[crate::sources::Source]) {
+        self.sources = sources.to_vec();
+        self.affichages.iter_mut().for_each(|a| a.image = None);
+    }
+
     pub fn new(rs: &egui_wgpu::RenderState) -> Result<Self, String> {
         let device = rs.device.clone();
         // anticrénelage 4×, sauf BIMEDIT_MSAA=0 (pilotes sans multiéchantillonnage)
@@ -644,6 +653,7 @@ impl Renderer {
             ..Default::default()
         });
         Ok(Renderer {
+            sources: Vec::new(),
             ciel,
             echantillonneur_ciel,
             pipeline_ciel,
@@ -836,7 +846,7 @@ impl Renderer {
             let [tr, tg, tb] = a.teinte.unwrap_or([255; 3]).map(|c| c as f32 / 255.0);
             u[k] = [tr, tg, tb, a.rugosite];
             u[k + 1] = [a.metallique, a.transparence, a.emission, if a.teinte.is_some() { 1.0 } else { 0.0 }];
-            u[k + 2] = [a.textures.get(&CarteTexture::Relief).map_or(0.0, |t| t.profondeur as f32), a.herbe, 0.0, 0.0];
+            u[k + 2] = [a.textures.get(&CarteTexture::Relief).map_or(0.0, |t| t.profondeur as f32), a.herbe, a.refraction, 0.0];
             for (j, carte) in CarteTexture::TOUTES.iter().enumerate() {
                 u[k + 3 + 2 * j] = [-1.0, 0.0, 0.0, 0.0];
                 let Some(t) = a.textures.get(carte) else { continue };
@@ -1010,7 +1020,7 @@ impl Renderer {
     }
 
     /// Uniformes et sélection d'une image de `largeur` × `hauteur` pixels.
-    fn preparer(&mut self, p: &FrameParams, largeur: u32, hauteur: u32) {
+    fn preparer(&mut self, p: &FrameParams, largeur: u32, hauteur: u32, navigation: bool) {
         // sélection : un octet par objet, lignes de 1024
         let lignes = p.selected.len().max(1).div_ceil(1024) as u32;
         if self.texture_selection.height() != lignes {
@@ -1027,6 +1037,7 @@ impl Renderer {
 
         // SAFETY: structure de f32 et u32, zéro valide partout.
         let mut g: Globales = unsafe { std::mem::zeroed() };
+        g.sources = crate::sources::proches(&self.sources, p.eye);
         g.eye = v4(p.eye, p.ortho as u32 as f32);
         g.soleil = v4(p.direction_soleil, 0.0);
         if let Some(o) = &p.soleil {
@@ -1063,7 +1074,7 @@ impl Renderer {
         }
         g.selection[0] = p.selected.len() as u32;
         let [ex, ey] = profondeur_faces::position_echantillon(self.echantillons);
-        g.echantillon = [ex, ey, 0.0, 0.0];
+        g.echantillon = [ex, ey, couches_herbe(navigation) as f32, u8::from(navigation) as f32];
         g.inv_vp = p.mvp.inverse().to_cols_array();
         g.ciel[1] = [1.0, 0.0, 1.0, 0.0];
         if let Some(c) = p.ciel {
@@ -1158,7 +1169,7 @@ impl Renderer {
     }
 
     /// Image de `p` dans `c` (commandes envoyées).
-    fn rendre(&self, c: &Cibles, p: &FrameParams) {
+    fn rendre(&self, c: &Cibles, p: &FrameParams, navigation: bool) {
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("vue 3D") });
         let decalage = |place: u32| [place * PAS_PASSE as u32];
         // profondeur effacée à `loin`, aussi écrite dans `couleur` (effacée au plus loin)
@@ -1320,7 +1331,7 @@ impl Renderer {
             if p.ciel.is_some() && self.n_herbe > 0 {
                 passe.set_pipeline(&self.pipeline_herbe);
                 passe.set_index_buffer(self.ebo_herbe.slice(..), wgpu::IndexFormat::Uint32);
-                passe.draw_indexed(0..self.n_herbe, 0, 0..20);
+                passe.draw_indexed(0..self.n_herbe, 0, 0..couches_herbe(navigation));
             }
             let ebo = [&self.ebo_opaque, &self.ebo_transp, &self.segments_traits];
             self.dessiner(&mut passe, ebo, [self.n_opaque, 0, 0], true, false);
@@ -1402,12 +1413,12 @@ impl Renderer {
             a.cibles = Some(c);
             a.image = None;
         }
-        if self.affichages[k].image.as_ref().is_some_and(|(q, l, h)| q == p && *l == largeur && *h == hauteur) {
+        if self.affichages[k].image.as_ref().is_some_and(|(q, l, h, nav)| *nav == navigation && q == p && *l == largeur && *h == hauteur) {
             return self.affichages[k].texture;
         }
-        self.preparer(p, largeur, hauteur);
-        self.rendre(self.affichages[k].cibles.as_ref()?, p);
-        self.affichages[k].image = Some((p.clone(), largeur, hauteur));
+        self.preparer(p, largeur, hauteur, navigation);
+        self.rendre(self.affichages[k].cibles.as_ref()?, p, navigation);
+        self.affichages[k].image = Some((p.clone(), largeur, hauteur, navigation));
         self.affichages[k].texture
     }
 
@@ -1416,8 +1427,8 @@ impl Renderer {
     pub fn capture(&mut self, p: &FrameParams, largeur: i32, hauteur: i32) -> Result<Vec<u8>, String> {
         let (largeur, hauteur) = (largeur.max(1) as u32, hauteur.max(1) as u32);
         let c = self.cibles(largeur, hauteur);
-        self.preparer(p, largeur, hauteur);
-        self.rendre(&c, p);
+        self.preparer(p, largeur, hauteur, false);
+        self.rendre(&c, p, false);
         // lignes du tampon alignées sur 256 octets
         let ligne = 4 * largeur;
         let ligne_alignee = ligne.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -1453,21 +1464,4 @@ impl Renderer {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn shader_occlusion_valide() {
-        use eframe::wgpu::naga;
-        let source = format!("{}{}", super::COMMUN, super::AO);
-        let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
-    }
-
-    /// Le shader de la scène (avec les apparences) se lit et se valide.
-    #[test]
-    fn shader_scene_valide() {
-        use eframe::wgpu::naga;
-        let source = format!("{}{}", super::COMMUN, super::SCENE);
-        let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
-    }
-}
+mod tests;
