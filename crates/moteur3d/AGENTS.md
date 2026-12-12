@@ -17,7 +17,7 @@ Dépendances internes autorisées : `noyau`, `modele`, `scene` (`maillage` en de
 | `apparences.rs` | images des apparences envoyées au GPU (`couches_images`) |
 | `tuiles_motifs.rs` | masques périodiques des segments dessinés, en couches indexées par code de motif |
 | `placement_surface.rs` | attributs GPU du placement partagé entre le motif de surface et l’apparence du matériau |
-| `traceur.rs`, `traceur.wgsl` | lancer de rayons progressif (`Traceur`) : arbre englobant SAH, tracé de chemins en calcul (cartes de couleur, relief ou normales, découpe, rugosité, émission), accumulation, image egui |
+| `traceur.rs`, `traceur.wgsl` | lancer de rayons progressif (`Traceur`) : arbre englobant SAH, tracé de chemins en calcul (cartes de couleur, relief ou normales, découpe, rugosité, émission ; reflets des vitres calculés à chaque échantillon), accumulation, image egui |
 | `fond.rs` | couleur de fond des vues (seule source : projet, familles, captures) |
 | `orientation_plan.rs` | repère d'orientation des plans (egui) |
 | `selection_rectangle.rs` | sélection par rectangle (egui) |

@@ -380,6 +380,134 @@ fn luminance(c: vec3f) -> f32 {
     return dot(c, vec3f(0.2126, 0.7152, 0.0722));
 }
 
+// Surface touchée par le rayon (o, d) : normales, matière et cartes de texture ;
+// `empreinte` : largeur du rayon à l'origine et par mètre parcouru.
+struct Surface {
+    p: vec3f,
+    // normale géométrique et normale d'ombrage, tournées vers le rayon
+    ng: vec3f,
+    n: vec3f,
+    albedo: vec3f,
+    rugosite: f32,
+    metal: f32,
+    indice: f32,
+    // lumière émise (avant le facteur commun) : albédo × émission, ou image d'émission
+    emission: vec3f,
+}
+
+fn surface(x: Impact, o: vec3f, d: vec3f, empreinte_rayon: vec2f) -> Surface {
+    let k = x.tri;
+    let p0 = positions[3u * k].xyz;
+    let ng0 = normalize(cross(positions[3u * k + 1u].xyz - p0, positions[3u * k + 2u].xyz - p0));
+    let nv = normale_sommets(k, x.u, x.v);
+    var n = nv;
+    let p = o + d * x.t;
+    // faces tournées vers le rayon
+    let ng = select(ng0, -ng0, dot(ng0, d) > 0.0);
+    if dot(n, ng) < 0.0 {
+        n = -n;
+    }
+    let brut = bitcast<u32>(positions[3u * k].w);
+    var albedo = lineaire(vec3f(f32(brut & 255u), f32((brut >> 8u) & 255u), f32((brut >> 16u) & 255u)) / 255.0);
+    var rugosite = 0.7;
+    var metal = 0.0;
+    var emission = 0.0;
+    var indice = 1.5;
+    var emission_couleur = vec3f(-1.0);
+    let m = bitcast<u32>(positions[3u * k + 1u].w);
+    if m > 0u {
+        let a0 = materiaux[12u * (m - 1u)];
+        let a1 = materiaux[12u * (m - 1u) + 1u];
+        if a0.x >= 0.0 {
+            albedo = a0.xyz;
+        }
+        rugosite = a0.w;
+        let a2 = materiaux[12u * (m - 1u) + 2u];
+        let empreinte = empreinte_rayon.x + x.t * empreinte_rayon.y;
+        let j = projection(k, p, nv);
+        if a2.x >= 0.0 {
+            albedo = mix(albedo, lineaire(carte(m - 1u, 2u, j.uv, empreinte).rgb * a0.rgb), a2.y);
+        }
+        n = relief(m - 1u, j, n, empreinte);
+        // rugosité en image (scene.wgsl : mélange selon l'intensité)
+        let a8 = materiaux[12u * (m - 1u) + 8u];
+        if a8.x >= 0.0 {
+            rugosite = clamp(mix(rugosite, carte(m - 1u, 8u, j.uv, empreinte).r, a8.y), 0.02, 1.0);
+        }
+        // émission en image : couleur de l'image à la place de l'albédo, luminance du
+        // matériau (1 sans luminance, comme le rendu par trame)
+        let a10 = materiaux[12u * (m - 1u) + 10u];
+        if a10.x >= 0.0 {
+            emission_couleur = lineaire(carte(m - 1u, 10u, j.uv, empreinte).rgb) * a10.y * select(1000.0, a1.z, a1.z > 0.0);
+        }
+        metal = a1.x;
+        emission = a1.z;
+        indice = max(a1.w, 1.0);
+    }
+    if emission_couleur.x < 0.0 {
+        emission_couleur = albedo * emission;
+    }
+    return Surface(p, ng, n, albedo, rugosite, metal, indice, emission_couleur);
+}
+
+fn marge(p: vec3f) -> f32 {
+    return max(1e-3, length(p) * 2e-6);
+}
+
+// Reflet d'une vitre vue directement, calculé à chaque échantillon (pas de tirage
+// reflet / intérieur) et compté avec l'éclairage net : objets reflétés éclairés par le
+// soleil (ombre comprise) et par le ciel (un rayon), sans rebond de plus ; vitrages
+// rencontrés traversés (4 au plus : face intérieure d'une vitre, double vitrage), leur
+// part opaque éclairée de même.
+fn reflet(p: vec3f, ng: vec3f, n: vec3f, d: vec3f, rugosite: f32, empreinte: vec2f) -> vec3f {
+    let brut = normalize(reflect(d, n) + dans_sphere() * rugosite * rugosite);
+    let dir = select(reflect(d, ng), brut, dot(brut, ng) > 0.0);
+    var o = p + ng * marge(p);
+    var debit = vec3f(1.0);
+    var c = vec3f(0.0);
+    for (var traversee = 0u; traversee < 5u; traversee++) {
+        var x = Impact(1e30, 0xffffffffu, 0.0, 0.0);
+        if r.scene != 0u {
+            x = tracer(o, dir, 1e30, false, empreinte);
+        }
+        if x.tri == 0xffffffffu {
+            var ciel_vu = ciel(dir);
+            if rugosite < 0.25 && soleil_visible() && dot(dir, r.soleil.xyz) > cos(RAYON_SOLEIL) {
+                ciel_vu += couleur_soleil() / (PI * RAYON_SOLEIL * RAYON_SOLEIL) * 0.02;
+            }
+            return c + debit * ciel_vu;
+        }
+        let s = surface(x, o, dir, empreinte);
+        let transp = transparence(x.tri);
+        c += debit * (s.emission * (4.0 / 1000.0) + eclairer(s) * (1.0 - transp));
+        if transp == 0.0 {
+            break;
+        }
+        debit *= transp * mix(vec3f(1.0), s.albedo, 0.35);
+        o = s.p - s.ng * marge(s.p);
+    }
+    return c;
+}
+
+// Éclairage d'une surface sans rebond de plus : soleil (ombre comprise) et ciel (un
+// rayon, occultation par la scène).
+fn eclairer(s: Surface) -> vec3f {
+    var c = vec3f(0.0);
+    let q = s.p + s.ng * marge(s.p);
+    if soleil_visible() {
+        let l = cone(r.soleil.xyz, RAYON_SOLEIL);
+        let cl = dot(s.n, l);
+        if cl > 0.0 && dot(s.ng, l) > 0.0 && tracer(q, l, 1e30, true, vec2f(0.0, 0.002)).tri == 0xffffffffu {
+            c += s.albedo * couleur_soleil() * cl * 0.5;
+        }
+    }
+    let dd = cosinus(s.n);
+    if dot(dd, s.ng) > 0.0 && tracer(q, dd, 1e30, false, vec2f(0.0, 0.02)).tri == 0xffffffffu {
+        c += s.albedo * ciel(dd);
+    }
+    return c;
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= r.largeur || id.y >= r.hauteur {
@@ -438,54 +566,15 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             break;
         }
         let k = x.tri;
-        let p0 = positions[3u * k].xyz;
-        let ng0 = normalize(cross(positions[3u * k + 1u].xyz - p0, positions[3u * k + 2u].xyz - p0));
-        let nv = normale_sommets(k, x.u, x.v);
-        var n = nv;
-        let p = o + d * x.t;
-        // faces tournées vers le rayon
-        let ng = select(ng0, -ng0, dot(ng0, d) > 0.0);
-        if dot(n, ng) < 0.0 {
-            n = -n;
-        }
-        let brut = bitcast<u32>(positions[3u * k].w);
-        var albedo = lineaire(vec3f(f32(brut & 255u), f32((brut >> 8u) & 255u), f32((brut >> 16u) & 255u)) / 255.0);
-        var rugosite = 0.7;
-        var metal = 0.0;
-        var emission = 0.0;
-        var indice = 1.5;
-        // lumière émise (avant le facteur commun) : albédo × émission, ou image d'émission
-        var emission_couleur = vec3f(-1.0);
-        let m = bitcast<u32>(positions[3u * k + 1u].w);
-        if m > 0u {
-            let a0 = materiaux[12u * (m - 1u)];
-            let a1 = materiaux[12u * (m - 1u) + 1u];
-            if a0.x >= 0.0 {
-                albedo = a0.xyz;
-            }
-            rugosite = a0.w;
-            let a2 = materiaux[12u * (m - 1u) + 2u];
-            let empreinte = largeur + x.t * etendue;
-            let j = projection(k, p, nv);
-            if a2.x >= 0.0 {
-                albedo = mix(albedo, lineaire(carte(m - 1u, 2u, j.uv, empreinte).rgb * a0.rgb), a2.y);
-            }
-            n = relief(m - 1u, j, n, empreinte);
-            // rugosité en image (scene.wgsl : mélange selon l'intensité)
-            let a8 = materiaux[12u * (m - 1u) + 8u];
-            if a8.x >= 0.0 {
-                rugosite = clamp(mix(rugosite, carte(m - 1u, 8u, j.uv, empreinte).r, a8.y), 0.02, 1.0);
-            }
-            // émission en image : couleur de l'image à la place de l'albédo, luminance du
-            // matériau (1 sans luminance, comme le rendu par trame)
-            let a10 = materiaux[12u * (m - 1u) + 10u];
-            if a10.x >= 0.0 {
-                emission_couleur = lineaire(carte(m - 1u, 10u, j.uv, empreinte).rgb) * a10.y * select(1000.0, a1.z, a1.z > 0.0);
-            }
-            metal = a1.x;
-            emission = a1.z;
-            indice = max(a1.w, 1.0);
-        }
+        let s = surface(x, o, d, vec2f(largeur, etendue));
+        let p = s.p;
+        let ng = s.ng;
+        let n = s.n;
+        let albedo = s.albedo;
+        let rugosite = s.rugosite;
+        let metal = s.metal;
+        let indice = s.indice;
+        let emission_couleur = s.emission;
         let transp = transparence(k);
         if primaire && transp == 0.0 {
             guide_albedo_une_fois(i, albedo);
@@ -493,10 +582,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
                 guide[2u * i] = vec4f(octaedre(n), dot(n, p), parcours + x.t);
             }
         }
-        let ecart = max(1e-3, length(p) * 2e-6);
-        if emission_couleur.x < 0.0 {
-            emission_couleur = albedo * emission;
-        }
+        let ecart = marge(p);
         // luminance en cd/m² : 1000 cd/m² comme pleine luminosité du rendu par trame,
         // un peu au-dessus d'une face blanche au soleil
         lumiere += debit * emission_couleur * (4.0 / 1000.0);
@@ -508,52 +594,31 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         let rapport = (indice - 1.0) / (indice + 1.0);
         let f0 = mix(vec3f(select(0.04, rapport * rapport, transp > 0.0)), albedo, metal);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - cosi, 5.0);
-        // Choisir la réflexion de surface avant la transmission pour ne pas
-        // multiplier deux fois la probabilité de Fresnel sur une vitre.
-        // premier échantillon d'un pixel : le rayon primaire traverse toujours, pour que
-        // le guide (écrit à cet échantillon) soit celui de ce qui est derrière la vitre
-        let traverse_guide = primaire && r.echantillon == 0u;
-        // reflet du rayon primaire sur une vitre : s'il part vers le ciel, sa part est
-        // ajoutée telle quelle et le rayon traverse (pas de tirage reflet / intérieur,
-        // source du grain : ciel clair contre intérieur sombre) ; sinon tirage
-        var reflet_compte = false;
+        // vitre vue directement : reflet ajouté à chaque échantillon pour sa part de
+        // Fresnel (net, sans grain de tirage) ; le rayon continue derrière la vitre, où
+        // le guide du débruitage est pris
         if transp > 0.0 && primaire {
+            let part = luminance(fresnel);
+            lumiere += debit * part * reflet(p, ng, n, d, rugosite, vec2f(largeur + x.t * etendue, etendue));
+            debit *= 1.0 - part;
+            // part diffusante de la vitre éclairée ici, le reste traverse : pas de
+            // tirage vitre / intérieur
+            lumiere += debit * (1.0 - transp) * eclairer(s);
+            debit *= transp;
+        } else if transp > 0.0 && hasard() < luminance(fresnel) {
             let dir = normalize(reflect(d, n) + dans_sphere() * rugosite * rugosite);
-            if dot(dir, ng) > 0.0 && tracer(p + ng * ecart, dir, 1e30, false, vec2f(0.0, 0.002)).tri == 0xffffffffu {
-                let part = luminance(fresnel);
-                var c = ciel(dir);
-                if rugosite < 0.25 && soleil_visible() && dot(dir, r.soleil.xyz) > cos(RAYON_SOLEIL) {
-                    c += couleur_soleil() / (PI * RAYON_SOLEIL * RAYON_SOLEIL) * 0.02;
-                }
-                lumiere += debit * part * c;
-                debit *= 1.0 - part;
-                reflet_compte = true;
-            }
-        }
-        if transp > 0.0 && !traverse_guide && !reflet_compte && hasard() < luminance(fresnel) {
-            if primaire {
-                // reflet de la vitre : rien à séparer, filtré avec ce qui est derrière
-                guide_albedo_une_fois(i, vec3f(1.0));
-                primaire = false;
-            }
-            let reflet = reflect(d, n);
-            let dir = normalize(reflet + dans_sphere() * rugosite * rugosite);
             d = select(reflect(d, ng), dir, dot(dir, ng) > 0.0);
             o = p + ng * ecart;
             miroir = rugosite < 0.25;
             rebond += 1u;
             continue;
         }
-        if transp > 0.0 && (traverse_guide || hasard() < transp) {
+        if transp > 0.0 && (primaire || hasard() < transp) {
             // traversée tout droit : ni rebond ni fin du rayon primaire
             debit *= mix(vec3f(1.0), albedo, 0.35);
             o = p - ng * ecart;
             parcours += x.t;
             continue;
-        }
-        if primaire && transp > 0.0 {
-            // vitrage diffusant : la vitre elle-même est la surface vue
-            guide_albedo_une_fois(i, albedo);
         }
         let specularite = clamp(mix(luminance(fresnel) * (1.0 - 0.6 * rugosite), 1.0, metal), 0.0, 1.0);
         if transp == 0.0 && hasard() < specularite {
