@@ -224,7 +224,7 @@ fn decoupe(k: u32, p: vec3f, u: f32, v: f32, empreinte: f32) -> bool {
     if m == 0u || materiaux[12u * (m - 1u) + 6u].x < 0.0 {
         return false;
     }
-    let j = projection(k, p, normale_sommets(k, u, v));
+    let j = projection(k, p, normale_sommets(k, u, v), vec2f(u, v));
     let c = carte(m - 1u, 6u, j.uv, empreinte);
     let lod = c.w;
     let seuil = 0.5 * (1.0 - clamp((lod - 2.0) * 0.1, 0.0, 0.55));
@@ -297,8 +297,14 @@ struct Projection {
     v: vec3f,
 }
 
-fn projection(k: u32, p: vec3f, nv: vec3f) -> Projection {
+fn projection(k: u32, p: vec3f, nv: vec3f, bary: vec2f) -> Projection {
     let pl = places[k];
+    if pl.w > 1.5 {
+        let a = unpack2x16unorm(bitcast<u32>(pl.x));
+        let b = unpack2x16unorm(bitcast<u32>(pl.y));
+        let c = unpack2x16unorm(bitcast<u32>(pl.z));
+        return Projection((a + bary.x * (b-a) + bary.y * (c-a)) * 1000.0, vec3f(1,0,0), vec3f(0,1,0));
+    }
     // normale de projection : celle de la face si le placement est connu (orientée comme
     // celle des sommets), sinon celle des sommets
     var nuv = nv;
@@ -432,7 +438,7 @@ fn surface(x: Impact, o: vec3f, d: vec3f, empreinte_rayon: vec2f) -> Surface {
         rugosite = a0.w;
         let a2 = materiaux[12u * (m - 1u) + 2u];
         let empreinte = empreinte_rayon.x + x.t * empreinte_rayon.y;
-        let j = projection(k, p, nv);
+        let j = projection(k, p, nv, vec2f(x.u, x.v));
         if a2.x >= 0.0 {
             albedo = mix(albedo, lineaire(carte(m - 1u, 2u, j.uv, empreinte).rgb * a0.rgb), a2.y);
         }

@@ -449,7 +449,16 @@ impl Traceur {
                 positions.push([p[0], p[1], p[2], w]);
             }
             normales.push([paquet(sommets[t[0] as usize].normal), paquet(sommets[t[1] as usize].normal), paquet(sommets[t[2] as usize].normal), 0]);
-            places.push(placements.get(t[0] as usize).copied().unwrap_or([0.0; 4]));
+            let mut pl = placements.get(t[0] as usize).copied().unwrap_or([0.0; 4]);
+            if pl[3] > 1.5 {
+                // Trois couples UV normalisés, sans agrandir le tampon par triangle.
+                for (j, i) in t.iter().enumerate() {
+                    let uv = placements.get(*i as usize).copied().unwrap_or_default();
+                    let entier = |x: f32| (x.clamp(0., 1.) * 65535.).round() as u32;
+                    pl[j] = f32::from_bits(entier(uv[0]) | (entier(uv[1]) << 16));
+                }
+            }
+            places.push(pl);
         }
         let usage = wgpu::BufferUsages::STORAGE;
         self.noeuds = Self::tampon_de(&self.device, "traceur : arbre", crate::gpu::as_bytes(&arbre.noeuds), usage);

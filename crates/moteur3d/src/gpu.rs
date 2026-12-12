@@ -634,6 +634,7 @@ impl Renderer {
         let index_vide = |label| Self::tampon(&device, label, &[0u8; 16], wgpu::BufferUsages::INDEX);
         let echantillonneur_apparences = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("apparences"),
+            anisotropy_clamp: 4,
             address_mode_u: wgpu::AddressMode::Repeat,
             address_mode_v: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Linear,

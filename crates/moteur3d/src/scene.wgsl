@@ -51,11 +51,12 @@ struct Varie {
     @location(6) @interpolate(flat) annot: u32,
     // trait : point du segment (centre de la bande) au même endroit, repère de découpe
     @location(7) centre: vec4f,
-    @location(8) @interpolate(flat) placement: vec4f,
+    @location(8) placement: vec4f,
     @location(9) @interpolate(flat) rang: i32,
 }
 
 fn uv_place(uv: vec2f, p: vec4f) -> vec2f {
+    if p.w > 1.5 { return p.xy; }
     if p.z == 0.0 && p.w == 0.0 {
         return uv;
     }
@@ -66,7 +67,7 @@ fn uv_place(uv: vec2f, p: vec4f) -> vec2f {
 fn normale_projection(e: Varie) -> vec3f {
     let normale = normalize(e.n);
     let face = cross(dpdx(e.pos), dpdy(e.pos));
-    if any(e.placement.zw != vec2f(0.0)) && dot(face, face) > 1e-24 {
+    if e.placement.w < 1.5 && any(e.placement.zw != vec2f(0.0)) && dot(face, face) > 1e-24 {
         return normalize(select(-face, face, dot(face, normale) >= 0.0));
     }
     return normale;
@@ -825,10 +826,12 @@ fn densite_volume(p: vec3f, c: Couche, epaisseur: f32, detail: f32) -> f32 {
     }
     // érosion des bords : bourgeons au sommet, effilochage à la base
     let echelle = c.cellule * 0.12;
-    let fin = 1.0 - smoothstep(0.15, 0.5, detail / echelle);
-    let b = 0.6 * bruit3(p / echelle) + 0.3 * bruit3(p / echelle * 2.6 + vec3f(5.2, 1.3, 7.1)) + 0.1 * bruit3(p / echelle * 6.1 + vec3f(2.9, 8.4, 3.3));
-    let erosion = mix(0.5, b, fin) * mix(0.6, 0.35, h);
-    return clamp((dens - erosion) / (1.0 - erosion), 0.0, 1.0);
+    let fin = 1.0 - smoothstep(0.25, 0.7, detail / echelle);
+    let q = p / echelle;
+    let b = 0.42 * bruit3(q) + 0.31 * bruit3(q * 2.6 + vec3f(5.2, 1.3, 7.1))
+        + 0.19 * bruit3(q * 6.1 + vec3f(2.9, 8.4, 3.3)) + 0.08 * bruit3(q * 12.7);
+    let erosion = clamp(0.5 + (b - 0.5) * 1.65 * fin, 0.0, 1.0) * mix(0.62, 0.44, h);
+    return smoothstep(0.0, 0.57, (dens - erosion) / (1.0 - erosion));
 }
 
 fn phase_hg(cos_t: f32, k: f32) -> f32 {
@@ -862,7 +865,7 @@ fn nuages_volume(d: vec3f, li: Lumiere, empreinte: f32, decalage: f32) -> vec4f 
     for (var i = 0; i < n; i++) {
         let t = t0 + (f32(i) + decalage) * dt;
         let p = d * t;
-        let dens = densite_volume(p, c, epaisseur, max(empreinte * t, dt * 0.5));
+        let dens = densite_volume(p, c, epaisseur, empreinte * t * 0.6);
         if dens <= 0.0 {
             continue;
         }
@@ -938,7 +941,8 @@ fn radiance_ciel(d: vec3f, li: Lumiere, empreinte: f32) -> vec3f {
     let couvert = li.gris * (1.0 + 2.0 * max(d.z, 0.0)) / 3.0;
     if d.z >= 0.0 {
         var ciel = lut_ciel(d) * g.ciel[1].x;
-        let dn = select(densite_nuages(d, empreinte), 0.0, volumetrique());
+        var dn = 0.0;
+        if !volumetrique() { dn = densite_nuages(d, empreinte); }
         if volumetrique() {
             let v = textureSampleLevel(t_nuages, s_ciel, uv_nuages(d), 0.0);
             ciel = ciel * (1.0 - v.a) + v.rgb;
@@ -1168,7 +1172,7 @@ fn projection_face(n0: vec3f, uvm: vec2f, dxm: vec2f, dym: vec2f, placement: vec
     let vert = abs(n0.z) <= 0.7;
     let u = select(vec3f(1.0, 0.0, 0.0), normalize(vec3f(-n0.y, n0.x, 0.0) + vec3f(1e-6, 0.0, 0.0)), vert);
     let v = select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), vert);
-    let rot = select(placement.zw, vec2f(1.0, 0.0), all(placement.zw == vec2f(0.0)));
+    let rot = select(placement.zw, vec2f(1.0, 0.0), placement.w > 1.5 || all(placement.zw == vec2f(0.0)));
     return Projection(uvm, dxm, dym, u * rot.x + v * rot.y, v * rot.x - u * rot.y);
 }
 
@@ -1394,7 +1398,7 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
     // apparence du matériau (rang porté par le sommet)
     var app = false;
     var fx: Effet;
-    if materiaux {
+    if materiaux || e.placement.w > 1.5 {
         if e.rendu.a > 0.5 {
             base = e.rendu.rgb;
         }
@@ -1475,9 +1479,18 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
         let r0 = (indice - 1.0) / (indice + 1.0);
         let f0 = mix(vec3f(r0 * r0), fx.base, fx.metal);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, vd), 0.0), 5.0);
-        let poli = (1.0 - fx.rug) * (1.0 - fx.rug);
+        let poli = mix((1.0 - fx.rug) * (1.0 - fx.rug), 1.0 - 0.68 * fx.rug, fx.metal);
         let part = fresnel * poli;
-        let speculaire = mix(vec3f(min(1.0, 15.0 * r0 * r0)), f0, fx.metal) * reflet * 2.0 * soleil_reflet;
+        // Lobe spéculaire GGX pour le métal. La rugosité élargit la surbrillance.
+        let nh = clamp(dot(n, h), 0.0, 1.0);
+        let nl = max(dot(n, g.soleil.xyz), 0.0);
+        let nv = max(dot(n, vd), 0.0);
+        let a2 = max(0.0025, fx.rug * fx.rug * fx.rug * fx.rug);
+        let denom = nh * nh * (a2 - 1.0) + 1.0;
+        let distribution = a2 / max(denom * denom, 1e-6);
+        let vis = 0.5 / max(nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2), 1e-4);
+        let speculaire = mix(vec3f(min(1.0, 15.0 * r0 * r0) * reflet * 2.0),
+            f0 * min(distribution * vis * nl, 24.0) * ombre, fx.metal) * soleil_reflet;
         if fx.alpha < 0.999 {
             // verre : réflexion d'un vitrage (deux faces, couche) plus forte que 4 %, Fresnel ;
             // le reste traverse (transmission teintée), corps du verre presque invisible.
