@@ -19,6 +19,9 @@ fn rang_valide(rang: i32) -> bool {
 // ciel physique : vue du ciel depuis le sol (voir `rendu::ciel`)
 @group(1) @binding(7) var t_ciel: texture_2d<f32>;
 @group(1) @binding(8) var s_ciel: sampler;
+// nuages en volume précalculés (`fs_nuages`, voir `rendu::ciel`) : hémisphère haut en
+// projection azimutale équivalente de Lambert ; rgb : lumière diffusée, a : opacité
+@group(1) @binding(12) var t_nuages: texture_2d<f32>;
 // reflets calculés à l'écran (verre) : image des surfaces opaques et leur profondeur
 @group(1) @binding(9) var t_copie: texture_2d<f32>;
 @group(1) @binding(10) var t_profondeur_lue: texture_2d<f32>;
@@ -727,26 +730,192 @@ fn densite_nuages(d: vec3f, empreinte: f32) -> f32 {
         return 0.0;
     }
     let c = couche_nuages();
-    var q = d.xy * (c.altitude / d.z) / c.cellule * c.etirement;
+    // taille d'un pixel dans le plan du bruit (projection sur la couche)
+    let f = champ_nuages(d.xy * (c.altitude / d.z), c, empreinte * c.altitude / (c.cellule * d.z * d.z), 6);
+    return c.opacite * smoothstep(seuil_nuages(c), seuil_nuages(c) + c.bord, f) * smoothstep(0.01, 0.1, d.z);
+}
+
+// champ fractal de la couche au point horizontal x (m), ramené à 0..1 ; `e` : taille
+// d'un pixel en cellules (octaves plus fines effacées)
+fn champ_nuages(x: vec2f, c: Couche, e0: f32, octaves: i32) -> f32 {
+    var q = x / c.cellule * c.etirement;
     // déformation lente : contours bourgeonnants plutôt que taches de bruit
     q += (vec2f(bruit_nuage(q * 0.35 + vec2f(3.1, 7.7)), bruit_nuage(q * 0.35 + vec2f(11.4, 1.9))) - 0.5) * 1.2;
-    // taille d'un pixel dans le plan du bruit (projection sur la couche)
-    var e = empreinte * c.altitude / (c.cellule * d.z * d.z);
+    var e = e0;
     var f = 0.0;
     var a = 0.5;
-    for (var k = 0; k < 6; k++) {
+    var somme = 0.0;
+    for (var k = 0; k < octaves; k++) {
         var b = bruit_nuage(q);
         if c.flocons {
             b = 1.0 - abs(2.0 * b - 1.0);
         }
         f += a * mix(0.5, b, 1.0 - smoothstep(0.2, 0.6, e));
+        somme += a;
         q = mat2x2f(1.6, 1.2, -1.2, 1.6) * q + vec2f(17.3, 9.1);
         e *= 2.0;
         a *= 0.5;
     }
-    // flocons (1 - |2b - 1|) : moyenne plus haute, seuil relevé
-    let seuil = mix(0.72, 0.3, n) + select(0.0, 0.2, c.flocons);
-    return c.opacite * smoothstep(seuil, seuil + c.bord, f / 0.984) * smoothstep(0.01, 0.1, d.z);
+    return f / somme;
+}
+
+// flocons (1 - |2b - 1|) : moyenne plus haute, seuil relevé
+fn seuil_nuages(c: Couche) -> f32 {
+    return mix(0.72, 0.3, g.ciel[1].y) + select(0.0, 0.2, c.flocons);
+}
+
+// Nuages en volume (panorama `fs_nuages` ; voile du soleil : couche plate) : la couche a une épaisseur, parcourue par pas depuis
+// l'observateur (au sol, à l'origine) ; densité = champ de la couche, profil vertical
+// (base plate, sommet en dôme) et érosion par un bruit 3D ; lumière du soleil
+// atténuée vers le soleil (quelques pas), diffusion avant/arrière, ciel ambiant plus
+// sombre à la base ; perspective aérienne : les nuages lointains se fondent dans le
+// ciel. Rend la lumière diffusée (rgb) et l'opacité (a).
+fn hachage3(i: vec3i) -> f32 {
+    var h = (bitcast<u32>(i.x) * 1597334677u) ^ (bitcast<u32>(i.y) * 3812015801u) ^ (bitcast<u32>(i.z) * 2798796415u);
+    h = (h ^ (h >> 16u)) * 2246822519u;
+    h = (h ^ (h >> 13u)) * 3266489917u;
+    return f32(h ^ (h >> 16u)) / 4294967295.0;
+}
+
+fn bruit3(p: vec3f) -> f32 {
+    let i = vec3i(floor(p));
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = mix(mix(hachage3(i), hachage3(i + vec3i(1, 0, 0)), w.x), mix(hachage3(i + vec3i(0, 1, 0)), hachage3(i + vec3i(1, 1, 0)), w.x), w.y);
+    let b = mix(mix(hachage3(i + vec3i(0, 0, 1)), hachage3(i + vec3i(1, 0, 1)), w.x), mix(hachage3(i + vec3i(0, 1, 1)), hachage3(i + vec3i(1, 1, 1)), w.x), w.y);
+    return mix(a, b, w.z);
+}
+
+// cumulus et stratocumulus ; altocumulus et cirrus (minces, hauts) restent plats
+fn volumetrique() -> bool {
+    return g.ciel[1].y > 0.01 && g.ciel[1].w > 0.5 && g.ciel[1].w < 2.5;
+}
+
+// épaisseur de la couche (m) selon le genre
+fn epaisseur_nuages() -> f32 {
+    switch u32(g.ciel[1].w - 0.5) {
+        case 1u: { return 700.0; }
+        default: { return 1800.0; }
+    }
+}
+
+// densité (0..1) au point p ; `detail` : taille d'un pixel (m) à cette distance,
+// négative : forme seule (pas d'érosion)
+fn densite_volume(p: vec3f, c: Couche, epaisseur: f32, detail: f32) -> f32 {
+    let h = (p.z - c.altitude) / epaisseur;
+    if h <= 0.0 || h >= 1.0 {
+        return 0.0;
+    }
+    // champ de la couche déformé en hauteur et modulé en 3D : pas de colonnes
+    // (contour extrudé verticalement)
+    let grand = c.cellule * 0.45;
+    let w = vec2f(bruit3(p / grand + vec3f(0.0, 0.0, 3.7)), bruit3(p / grand + vec3f(8.1, 2.3, 0.0))) - 0.5;
+    var f = champ_nuages(p.xy + w * grand * 0.8, c, max(detail, 0.0) / c.cellule, 4);
+    f += (bruit3(p / (c.cellule * 0.3) + vec3f(1.7, 4.2, 9.3)) - 0.5) * 0.18;
+    let coeur = clamp((f - seuil_nuages(c)) / (c.bord + 0.12), 0.0, 1.0);
+    // base plate, sommet en dôme (seuls les cœurs montent haut)
+    let profil = smoothstep(0.0, 0.06, h) * (1.0 - smoothstep(0.25, 1.0, h));
+    var dens = clamp(coeur - (1.0 - profil), 0.0, 1.0);
+    if dens <= 0.0 || detail < 0.0 {
+        return dens;
+    }
+    // érosion des bords : bourgeons au sommet, effilochage à la base
+    let echelle = c.cellule * 0.12;
+    let fin = 1.0 - smoothstep(0.15, 0.5, detail / echelle);
+    let b = 0.6 * bruit3(p / echelle) + 0.3 * bruit3(p / echelle * 2.6 + vec3f(5.2, 1.3, 7.1)) + 0.1 * bruit3(p / echelle * 6.1 + vec3f(2.9, 8.4, 3.3));
+    let erosion = mix(0.5, b, fin) * mix(0.6, 0.35, h);
+    return clamp((dens - erosion) / (1.0 - erosion), 0.0, 1.0);
+}
+
+fn phase_hg(cos_t: f32, k: f32) -> f32 {
+    // Henyey-Greenstein, 1 pour une diffusion isotrope
+    return (1.0 - k * k) / pow(1.0 + k * k - 2.0 * k * cos_t, 1.5);
+}
+
+fn nuages_volume(d: vec3f, li: Lumiere, empreinte: f32, decalage: f32) -> vec4f {
+    let c = couche_nuages();
+    let epaisseur = epaisseur_nuages();
+    if d.z < 0.005 {
+        return vec4f(0.0);
+    }
+    let t0 = c.altitude / d.z;
+    let t1 = min((c.altitude + epaisseur) / d.z, t0 + 6000.0);
+    if t0 > 60000.0 {
+        return vec4f(0.0);
+    }
+    let s = g.soleil.xyz;
+    let cos_t = dot(d, s);
+    let phase = mix(phase_hg(cos_t, 0.55), phase_hg(cos_t, -0.15), 0.35);
+    let e_soleil = g.ciel[0].rgb * max(s.z, 0.0) / max(s.z, 0.05);
+    // extinction (1/m) d'un nuage plein
+    let sigma = 0.006 * c.opacite;
+    // pas d'environ 50 m (48 à 120 pas) ; détail effacé sous la taille d'un pas
+    let n = i32(clamp((t1 - t0) / 50.0, 48.0, 120.0));
+    let dt = (t1 - t0) / f32(n);
+    var trans = 1.0;
+    var lumiere_diffusee = vec3f(0.0);
+    var opacite = 0.0;
+    for (var i = 0; i < n; i++) {
+        let t = t0 + (f32(i) + decalage) * dt;
+        let p = d * t;
+        let dens = densite_volume(p, c, epaisseur, max(empreinte * t, dt * 0.5));
+        if dens <= 0.0 {
+            continue;
+        }
+        // vers le soleil : 5 pas croissants, forme seule
+        var od = 0.0;
+        var pas = 40.0;
+        var q = p;
+        for (var k = 0; k < 5; k++) {
+            q += s * pas;
+            od += densite_volume(q, c, epaisseur, -1.0) * pas;
+            pas *= 2.0;
+        }
+        let tau = od * sigma;
+        // diffusion multiple approchée : une part de la lumière traverse plus loin
+        let soleil = e_soleil * phase * (exp(-tau) + 0.35 * exp(-tau * 0.2));
+        let h = clamp((p.z - c.altitude) / epaisseur, 0.0, 1.0);
+        let ciel = li.e_ciel * mix(0.45, 1.0, h);
+        let l = 0.85 * (soleil + ciel) / 3.14159265;
+        let a = 1.0 - exp(-dens * sigma * dt);
+        // perspective aérienne
+        let voile = exp(-t / 28000.0);
+        lumiere_diffusee += trans * a * voile * l;
+        opacite += trans * a * voile;
+        trans *= 1.0 - a;
+        if trans < 0.01 {
+            break;
+        }
+    }
+    return vec4f(lumiere_diffusee, opacite);
+}
+
+// direction (hémisphère haut) → coordonnées du panorama des nuages, et retour
+fn uv_nuages(d: vec3f) -> vec2f {
+    let h = length(d.xy);
+    let xy = select(vec2f(0.0), d.xy / h * sqrt(max(1.0 - d.z, 0.0)), h > 1e-6);
+    return xy * 0.5 + 0.5;
+}
+
+fn direction_nuages(uv: vec2f) -> vec3f {
+    var xy = uv * 2.0 - 1.0;
+    let r2 = dot(xy, xy);
+    if r2 > 1.0 {
+        xy /= sqrt(r2);
+    }
+    let z = 1.0 - min(r2, 1.0);
+    let h = length(xy);
+    return vec3f(select(vec2f(0.0), xy / h * sqrt(max(1.0 - z * z, 0.0)), h > 1e-6), z);
+}
+
+// Panorama des nuages : recalculé seulement quand le soleil ou les réglages du ciel
+// changent (le parcours en volume est trop coûteux pour chaque image)
+@fragment
+fn fs_nuages(e: VarieCiel) -> @location(0) vec4f {
+    let d = direction_nuages(vec2f(0.5 + 0.5 * e.ndc.x, 0.5 - 0.5 * e.ndc.y));
+    let empreinte = length(fwidth(d));
+    // décalage des pas d'un texel à l'autre (hachage, sans motif) : pas de tranches
+    return nuages_volume(d, lumiere(), empreinte, hachage_nuage(vec2i(e.clip.xy) + vec2i(3571, 7919)));
 }
 
 // part du ciel couvert (couverture au-delà de 75 %)
@@ -761,8 +930,11 @@ fn radiance_ciel(d: vec3f, li: Lumiere, empreinte: f32) -> vec3f {
     let couvert = li.gris * (1.0 + 2.0 * max(d.z, 0.0)) / 3.0;
     if d.z >= 0.0 {
         var ciel = lut_ciel(d) * g.ciel[1].x;
-        let dn = densite_nuages(d, empreinte);
-        if dn > 0.0 {
+        let dn = select(densite_nuages(d, empreinte), 0.0, volumetrique());
+        if volumetrique() {
+            let v = textureSampleLevel(t_nuages, s_ciel, uv_nuages(d), 0.0);
+            ciel = ciel * (1.0 - v.a) + v.rgb;
+        } else if dn > 0.0 {
             // nuage : albédo 0,8 sous le soleil (non voilé) et le ciel, plus clair à
             // contre-jour (diffusion vers l'avant) ; ombre propre : densité un peu plus
             // loin vers le soleil (côté opposé au soleil plus sombre, relief des cumulus)

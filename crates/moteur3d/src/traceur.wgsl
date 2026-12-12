@@ -192,6 +192,13 @@ fn boite(o: vec3f, inv: vec3f, n: u32, tmax: f32) -> f32 {
     return max(tn, 0.0);
 }
 
+// part diffusante d'un vitrage selon sa rugosité (0 : verre clair, 1 : dépoli)
+fn depoli(rugosite: f32) -> f32 {
+    return smoothstep(0.2, 0.5, rugosite);
+}
+
+// Transmission d'une face : un vitrage a deux faces (solide Revit), la transparence du
+// matériau vaut pour la vitre entière (racine carrée par face)
 fn transparence(k: u32) -> f32 {
     let m = bitcast<u32>(positions[3u * k + 1u].w);
     let alpha = f32(bitcast<u32>(positions[3u * k].w) >> 24u) / 255.0;
@@ -199,7 +206,7 @@ fn transparence(k: u32) -> f32 {
     if m > 0u {
         t = max(t, materiaux[12u * (m - 1u) + 1u].y);
     }
-    return t;
+    return sqrt(t);
 }
 
 // Normale interpolée du triangle k aux coordonnées barycentriques (u, v).
@@ -479,11 +486,11 @@ fn reflet(p: vec3f, ng: vec3f, n: vec3f, d: vec3f, rugosite: f32, empreinte: vec
         }
         let s = surface(x, o, dir, empreinte);
         let transp = transparence(x.tri);
-        c += debit * (s.emission * (4.0 / 1000.0) + eclairer(s) * (1.0 - transp));
+        c += debit * (s.emission * (4.0 / 1000.0) + eclairer(s) * (1.0 - transp) * select(1.0, depoli(s.rugosite), transp > 0.0));
         if transp == 0.0 {
             break;
         }
-        debit *= transp * mix(vec3f(1.0), s.albedo, 0.35);
+        debit *= transp * mix(vec3f(1.0), s.albedo, 0.2);
         o = s.p - s.ng * marge(s.p);
     }
     return c;
@@ -603,7 +610,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             debit *= 1.0 - part;
             // part diffusante de la vitre éclairée ici, le reste traverse : pas de
             // tirage vitre / intérieur
-            lumiere += debit * (1.0 - transp) * eclairer(s);
+            // part non transmise : diffusante pour un verre dépoli (rugueux) seulement ;
+            // verre clair : absorbée (pas de voile laiteux devant l'intérieur)
+            lumiere += debit * (1.0 - transp) * depoli(rugosite) * eclairer(s);
             debit *= transp;
         } else if transp > 0.0 && hasard() < luminance(fresnel) {
             let dir = normalize(reflect(d, n) + dans_sphere() * rugosite * rugosite);
@@ -613,9 +622,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             rebond += 1u;
             continue;
         }
-        if transp > 0.0 && (primaire || hasard() < transp) {
+        var traverse = primaire;
+        if transp > 0.0 && !primaire {
+            if hasard() < transp {
+                traverse = true;
+            } else if hasard() >= depoli(rugosite) {
+                // verre clair : la part non transmise est absorbée
+                break;
+            }
+        }
+        if transp > 0.0 && traverse {
             // traversée tout droit : ni rebond ni fin du rayon primaire
-            debit *= mix(vec3f(1.0), albedo, 0.35);
+            debit *= mix(vec3f(1.0), albedo, 0.2);
             o = p - ng * ecart;
             parcours += x.t;
             continue;

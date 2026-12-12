@@ -21,6 +21,12 @@ pub const ALTITUDE_VUE: f32 = 200.0;
 const TAILLE_TRANSMITTANCE: [u32; 2] = [256, 64];
 const TAILLE_MULTIPLE: [u32; 2] = [32, 32];
 pub const TAILLE_VUE_CIEL: [u32; 2] = [192, 108];
+/// Côté du panorama des nuages (texels) : environ la finesse de l'écran (32 Mo) ;
+/// navigateur : moitié (8 Mo, mémoire GPU d'un onglet comptée)
+#[cfg(not(target_arch = "wasm32"))]
+const TAILLE_NUAGES: u32 = 2048;
+#[cfg(target_arch = "wasm32")]
+const TAILLE_NUAGES: u32 = 1024;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Échelle des aérosols (Mie) selon la brume (0 air pur, 1 très brumeux).
@@ -295,6 +301,12 @@ struct Cle {
 
 pub struct Ciel {
     uniforme: wgpu::Buffer,
+    echantillonneur: wgpu::Sampler,
+    /// Panorama des nuages en volume (`fs_nuages` de `scene.wgsl`), son pipeline (créé au
+    /// premier besoin) et les réglages dont il a été calculé.
+    pub vue_nuages: wgpu::TextureView,
+    pipeline_nuages: Option<wgpu::RenderPipeline>,
+    cle_nuages: Option<[f32; 14]>,
     transmittance: wgpu::TextureView,
     multiple: wgpu::TextureView,
     pub vue_ciel: wgpu::TextureView,
@@ -306,7 +318,7 @@ pub struct Ciel {
 
 impl Ciel {
     pub fn nouveau(device: &wgpu::Device) -> Self {
-        let texture = |label, [l, h]: [u32; 2]| {
+        let texture = |label, [l, h]: [u32; 2]| -> wgpu::TextureView {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -323,6 +335,7 @@ impl Ciel {
         let transmittance = texture("ciel : transmittance", TAILLE_TRANSMITTANCE);
         let multiple = texture("ciel : diffusion multiple", TAILLE_MULTIPLE);
         let vue_ciel = texture("ciel : vue du ciel", TAILLE_VUE_CIEL);
+        let vue_nuages = texture("ciel : nuages", [TAILLE_NUAGES; 2]);
         let uniforme = device.create_buffer(&wgpu::BufferDescriptor { label: Some("ciel"), size: 48, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let echantillonneur = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("ciel"),
@@ -357,7 +370,7 @@ impl Ciel {
             groupe(1, &[u(), entree(1, wgpu::BindingResource::TextureView(&transmittance)), entree(3, wgpu::BindingResource::Sampler(&echantillonneur))]),
             groupe(2, &[u(), entree(1, wgpu::BindingResource::TextureView(&transmittance)), entree(2, wgpu::BindingResource::TextureView(&multiple)), entree(3, wgpu::BindingResource::Sampler(&echantillonneur))]),
         ];
-        Ciel { uniforme, transmittance, multiple, vue_ciel, pipelines, groupes, cle_milieu: None, cle: None }
+        Ciel { uniforme, echantillonneur, vue_nuages, pipeline_nuages: None, cle_nuages: None, transmittance, multiple, vue_ciel, pipelines, groupes, cle_milieu: None, cle: None }
     }
 
     /// Recalcule les tables si le soleil, la brume ou le sol ont changé : transmittance et
@@ -394,6 +407,69 @@ impl Ciel {
         queue.submit([enc.finish()]);
         self.cle_milieu = Some(milieu);
         self.cle = Some(cle);
+    }
+}
+
+impl Ciel {
+    /// Recalcule le panorama des nuages en volume si le soleil ou le ciel ont changé
+    /// (uniformes `soleil` et `ciel` de `Globales`, déjà écrites dans `globales`) ; rien
+    /// sans nuages en volume (cumulus, stratocumulus).
+    pub fn preparer_nuages(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, globales: &wgpu::Buffer, soleil: &[f32; 4], ciel: &[[f32; 4]; 3]) {
+        let [c0, c1, c2] = ciel;
+        if c1[1] <= 0.01 || !(0.5..2.5).contains(&c1[3]) {
+            return;
+        }
+        // exposition (c0[3]) et reflets (c2[3]) hors clé : sans effet sur les nuages
+        let cle = [soleil[0], soleil[1], soleil[2], c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c1[3], c2[0], c2[1], c2[2], 0.0];
+        if self.cle_nuages == Some(cle) {
+            return;
+        }
+        let pipeline = self.pipeline_nuages.get_or_insert_with(|| {
+            let source = format!("{}{}", include_str!("commun.wgsl"), include_str!("scene.wgsl"));
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("ciel : nuages"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("ciel : nuages"),
+                layout: None,
+                vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_ciel"), compilation_options: Default::default(), buffers: &[] },
+                fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_nuages"), compilation_options: Default::default(), targets: &[Some(FORMAT.into())] }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+        let groupe = |k: u32, entrees: &[wgpu::BindGroupEntry]| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(k), entries: entrees });
+        let groupe_0 = groupe(0, &[wgpu::BindGroupEntry { binding: 0, resource: globales.as_entire_binding() }]);
+        let groupe_1 = groupe(
+            1,
+            &[
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.vue_ciel) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.echantillonneur) },
+            ],
+        );
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ciel : nuages") });
+        {
+            let mut passe = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ciel : nuages"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.vue_nuages,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            passe.set_pipeline(pipeline);
+            passe.set_bind_group(0, &groupe_0, &[]);
+            passe.set_bind_group(1, &groupe_1, &[]);
+            passe.draw(0..3, 0..1);
+        }
+        queue.submit([enc.finish()]);
+        self.cle_nuages = Some(cle);
     }
 }
 

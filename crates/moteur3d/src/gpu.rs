@@ -386,7 +386,7 @@ impl Renderer {
             ty: wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
             count: None,
         };
-        let flottant = wgpu::TextureSampleType::Float { filterable: false };
+        let (flottant, filtrable) = (wgpu::TextureSampleType::Float { filterable: false }, wgpu::TextureSampleType::Float { filterable: true });
         let disposition_0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("uniformes"),
             entries: &[uniforme(0, size_of::<Globales>(), false), uniforme(1, size_of::<UniformesPasse>(), true)],
@@ -420,20 +420,11 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 9,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-                    count: None,
-                },
+                texture(9, filtrable, wgpu::ShaderStages::FRAGMENT),
                 texture(10, flottant, wgpu::ShaderStages::FRAGMENT),
                 crate::tuiles_motifs::liaison(),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-                    count: None,
-                },
+                texture(7, filtrable, wgpu::ShaderStages::FRAGMENT),
+                texture(12, filtrable, wgpu::ShaderStages::FRAGMENT),
                 wgpu::BindGroupLayoutEntry {
                     binding: 8,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -956,6 +947,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(copie) },
                 wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(profondeur) },
                 wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&self.vue_tuiles) },
+                wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&self.ciel.vue_nuages) },
             ],
         })
     }
@@ -1082,6 +1074,7 @@ impl Renderer {
             g.ciel[2] = [c.sol[0], c.sol[1], c.sol[2], f32::from(u8::from(p.passes.is_empty() && self.n_transp > 0))];
         }
         self.queue.write_buffer(&self.globales, 0, as_bytes(std::slice::from_ref(&g)));
+        self.ciel.preparer_nuages(&self.device, &self.queue, &self.globales, &g.soleil, &g.ciel);
 
         // dessins : modèle (réglages de la vue), tracé de la coupe, profondeurs, fenêtres
         // de vue (ombrées, sans coupe, zone, cadrage ni contour)
