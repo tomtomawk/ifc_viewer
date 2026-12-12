@@ -10,6 +10,11 @@ fn dossier() -> PathBuf {
     std::fs::create_dir_all(&p).unwrap();
     p
 }
+/// Prise de l'autorité avec réessais : sur macOS, un processus enfant lancé par un test
+/// voisin hérite un instant du descripteur verrouillé (entre fork et exec).
+fn proteger(d: &Depot) -> crate::stockage::Autorite {
+    d.proteger_attente(true, std::time::Duration::from_secs(5)).unwrap()
+}
 fn exemple() -> Projet {
     let mut p =
         Projet::lire_json(include_str!("../../../samples/maison_native.bem")).unwrap();
@@ -160,7 +165,7 @@ fn reservation_generation_et_compensation_refusent_ancien_detenteur() {
     let p = exemple();
     let d = Depot::nouveau(dossier());
     d.preparer().unwrap();
-    let mut a = d.proteger().unwrap();
+    let mut a = proteger(&d);
     let mut e = a.initialiser(&p).unwrap();
     let key = format!("murs/{}", p.murs[0].id);
     a.reserver(&mut e, std::slice::from_ref(&key), "a", false, false)
@@ -282,7 +287,7 @@ fn registre_queue_interrompue_corruption_et_instantane_crdt() {
     d.preparer().unwrap();
     let attendu;
     {
-        let mut a = d.proteger().unwrap();
+        let mut a = proteger(&d);
         let mut e = a.initialiser(&p).unwrap();
         let mut change = p.clone();
         change.vues[0].nom = "accepté".into();
@@ -302,7 +307,7 @@ fn registre_queue_interrompue_corruption_et_instantane_crdt() {
         .write_all(&[12, 0, 0])
         .unwrap();
     {
-        let mut a = d.proteger().unwrap();
+        let mut a = proteger(&d);
         let e = a.lire().unwrap().unwrap();
         assert_eq!(hash(&e), attendu);
         assert_eq!(e.textes["texte-snapshot"].contenu().unwrap(), "Bonjour");
@@ -374,7 +379,7 @@ fn course_entre_deux_processus_et_controle_non_remplacable() {
     let d = Depot::nouveau(&root);
     d.preparer().unwrap();
     {
-        d.proteger().unwrap().initialiser(&exemple()).unwrap();
+        proteger(&d).initialiser(&exemple()).unwrap();
     }
     let exe = std::env::current_exe().unwrap();
     let mut enfants = Vec::new();
@@ -399,7 +404,7 @@ fn course_entre_deux_processus_et_controle_non_remplacable() {
     let a = std::fs::read_to_string(root.join("resultat-a")).unwrap();
     let b = std::fs::read_to_string(root.join("resultat-b")).unwrap();
     assert_ne!(a, b);
-    let _protection = d.proteger().unwrap();
+    let _protection = proteger(&d);
     assert!(d.proteger().is_err());
     #[cfg(windows)]
     {
@@ -450,7 +455,7 @@ fn crash_processus_aux_frontieres_et_resultat_incertain() {
         let d = Depot::nouveau(&root);
         d.preparer().unwrap();
         {
-            d.proteger().unwrap().initialiser(&p).unwrap();
+            proteger(&d).initialiser(&p).unwrap();
         }
         std::fs::write(root.join("a-publier.json"), encoder(&t).unwrap()).unwrap();
         let statut = std::process::Command::new(&exe)
@@ -463,7 +468,7 @@ fn crash_processus_aux_frontieres_et_resultat_incertain() {
             .status()
             .unwrap();
         assert_eq!(statut.code(), Some(86), "{point}");
-        let mut a = d.proteger().unwrap();
+        let mut a = proteger(&d);
         let mut e = a.lire().unwrap().unwrap();
         let accepte = e.acceptes.contains_key(&t.id);
         assert_eq!(e.revision, if accepte { 1 } else { 0 }, "{point}");
@@ -482,7 +487,7 @@ fn instantane_et_publication_dans_deux_processus() {
     let d = Depot::nouveau(&root);
     d.preparer().unwrap();
     {
-        d.proteger().unwrap().initialiser(&p).unwrap();
+        proteger(&d).initialiser(&p).unwrap();
     }
     std::fs::write(root.join("a-publier.json"), encoder(&t).unwrap()).unwrap();
     let exe = std::env::current_exe().unwrap();
@@ -760,7 +765,7 @@ fn session_ancien_detenteur_ne_reacquiert_pas_silencieusement() {
     let generation = s.copie.attente[0].reservations[&cle];
     let d = Depot::nouveau(&central);
     {
-        let mut a = d.proteger().unwrap();
+        let mut a = proteger(&d);
         let mut e = a.lire().unwrap().unwrap();
         a.reserver(&mut e, std::slice::from_ref(&cle), "b", true, false)
             .unwrap();
@@ -869,7 +874,7 @@ fn parent_futur_et_ressource_requise_absente_ne_sont_pas_acceptes() {
     t.ressources.insert(empreinte(b"ressource manquante"));
     let d = Depot::nouveau(dossier());
     d.preparer().unwrap();
-    let mut a = d.proteger().unwrap();
+    let mut a = proteger(&d);
     let mut e = a.initialiser(&p).unwrap();
     assert!(a.publier(&mut e, &t).is_err());
     assert_eq!(e.revision, 0);
@@ -1054,7 +1059,7 @@ fn historique_spatial_protocole_deux_reste_verifiable_apres_mise_a_jour() {
     let mut p=exemple();p.figer_references();
     let mut base=Etat::initial(&p).unwrap();base.protocole=2;
     let d=Depot::nouveau(dossier());d.preparer().unwrap();
-    let mut a=d.proteger().unwrap();a.initialiser_etat(&base).unwrap();
+    let mut a=proteger(&d);a.initialiser_etat(&base).unwrap();
     let mut e=a.lire().unwrap().unwrap();
     let mut q=p.clone();q.ajouter_mur([20000.0,0.0],[24000.0,0.0],&Default::default()).unwrap();
     let mut ancien=transaction(&p,&q);ancien.protocole=2;
@@ -1067,13 +1072,13 @@ fn historique_spatial_protocole_deux_reste_verifiable_apres_mise_a_jour() {
     assert!(a.publier(&mut e,&ancien).unwrap().is_empty());
     assert_eq!(e.protocole,2);
     let ancienne_revision=hash(&e);drop(a);
-    let mut a=d.proteger().unwrap();let mut e=a.lire().unwrap().unwrap();
+    let mut a=proteger(&d);let mut e=a.lire().unwrap().unwrap();
     assert_eq!(hash(&e),ancienne_revision);
     let p=e.projection().unwrap();let mut q=p.clone();q.vues[0].nom="Après mise à jour".into();
     let mut nouvelle=transaction(&p,&q);nouvelle.base=e.revision;
     assert!(a.publier(&mut e,&nouvelle).unwrap().is_empty());
     assert_eq!(e.protocole,3);drop(a);
-    assert_eq!(d.proteger().unwrap().lire().unwrap().unwrap().protocole,3);
+    assert_eq!(proteger(&d).lire().unwrap().unwrap().protocole,3);
 }
 
 #[test]
@@ -1335,10 +1340,10 @@ fn journal_protocole_un_reste_lisible_et_nouvelles_acceptations_passent_en_trois
     let d = Depot::nouveau(dossier());
     d.preparer().unwrap();
     {
-        let mut a = d.proteger().unwrap();
+        let mut a = proteger(&d);
         a.initialiser_etat(&legacy).unwrap();
     }
-    let mut a = d.proteger().unwrap();
+    let mut a = proteger(&d);
     let mut e = a.lire().unwrap().unwrap();
     assert_eq!(e.protocole, 1);
     let mut q = p.clone();
@@ -1346,7 +1351,7 @@ fn journal_protocole_un_reste_lisible_et_nouvelles_acceptations_passent_en_trois
     a.publier(&mut e, &transaction(&p, &q)).unwrap();
     assert_eq!(e.protocole, 3);
     drop(a);
-    assert_eq!(d.proteger().unwrap().lire().unwrap().unwrap().protocole, 3);
+    assert_eq!(proteger(&d).lire().unwrap().unwrap().protocole, 3);
 }
 
 #[test]
