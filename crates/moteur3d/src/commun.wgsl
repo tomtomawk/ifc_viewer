@@ -30,7 +30,8 @@ struct Globales {
     // inverse de la matrice de vue (rayons du fond de ciel)
     inv_vp: mat4x4f,
     // ciel physique : [0] couleur du soleil (rgb), exposition fixe (w, 0 : auto) ;
-    // [1] intensité du ciel, nuages, taille du soleil, actif ; [2] albédo du sol
+    // [1] intensité du ciel, nuages, taille du soleil, actif (1 + genre des nuages) ;
+    // [2] albédo du sol, reflets à l'écran
     ciel: array<vec4f, 3>,
     // xy : position du premier échantillon dans le pixel (copie de la profondeur des faces)
     echantillon: vec4f,

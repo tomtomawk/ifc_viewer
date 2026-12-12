@@ -78,6 +78,7 @@ impl Application {
                 moteur3d::gpu::CielRendu {
                     brume: c.brume,
                     nuages: c.nuages,
+                    type_nuages: c.type_nuages,
                     intensite_soleil: c.intensite_soleil,
                     intensite_ciel: c.intensite_ciel,
                     taille_soleil: c.taille_soleil,

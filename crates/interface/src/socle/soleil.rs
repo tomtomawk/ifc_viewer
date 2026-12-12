@@ -1,7 +1,7 @@
 //! Lieu du projet (Début), date et heure du soleil de la vue (menu Ombres) et réglages
 //! du ciel physique (fenêtre Ciel, pas encore reliée au rendu).
 use crate::*;
-use modele::soleil::{self, AmbianceCiel, Lieu, ReglagesCiel};
+use modele::soleil::{self, AmbianceCiel, Lieu, ReglagesCiel, TypeNuages};
 
 /// Hauteur de l'œil en vue piéton (m).
 const HAUTEUR_OEIL: f32 = 1.6;
@@ -402,6 +402,13 @@ impl Application {
                 let pourcent = |v: f64, _| format!("{:.0} %", v * 100.0);
                 ui.label("Nuages");
                 ui.add(egui::Slider::new(&mut c.nuages, 0.0..=1.0).custom_formatter(pourcent));
+                ui.end_row();
+                ui.label("Genre");
+                egui::ComboBox::from_id_salt("type_nuages").selected_text(c.type_nuages.nom()).show_ui(ui, |ui| {
+                    for t in TypeNuages::TOUS {
+                        ui.selectable_value(&mut c.type_nuages, t, t.nom());
+                    }
+                });
                 ui.end_row();
                 ui.label("Brume");
                 ui.add(egui::Slider::new(&mut c.brume, 0.0..=1.0).custom_formatter(pourcent)).on_hover_text("Aérosols : ciel plus blanc, halo autour du soleil, lointains voilés");

@@ -672,7 +672,7 @@ fn lumiere() -> Lumiere {
     // nuages épars : un peu plus de lumière diffuse ; couvert : ciel CIE
     li.e_ciel = mix(e_clair * (1.0 + 0.6 * nuages * (1.0 - part_couvert())), li.gris * (7.0 * 3.14159265 / 9.0), part_couvert());
     // soleil voilé seulement s'il passe derrière un nuage, éteint par le ciel couvert
-    li.soleil = g.ciel[0].rgb * (1.0 - 0.85 * densite_nuages(g.soleil.xyz)) * (1.0 - 0.92 * part_couvert());
+    li.soleil = g.ciel[0].rgb * (1.0 - 0.85 * densite_nuages(g.soleil.xyz, 0.0)) * (1.0 - 0.92 * part_couvert());
     let e = luminance(li.soleil) * hauteur + luminance(li.e_ciel);
     // automatique : face horizontale ramenée à 0,9 ; plafonnée au crépuscule (le ciel
     // ne devient pas blanc quand la lumière baisse)
@@ -681,25 +681,72 @@ fn lumiere() -> Lumiere {
     return li;
 }
 
-// luminance du ciel vu dans la direction d (nuages : vers le gris du ciel couvert)
-// Nuages : couche de cumulus à 1 500 m ; densité (0..1) dans la direction d, selon la
-// couverture du réglage « Nuages » (bruit fractal, estompé vers l'horizon).
-fn densite_nuages(d: vec3f) -> f32 {
+// Nuages : une couche selon le genre (`g.ciel[1].w` - 1 : cumulus, stratocumulus,
+// altocumulus, cirrus) ; couverture du réglage « Nuages ». Bruit fractal à hachage
+// entier (pas de sin() à grand argument : grain près de l'horizon), octaves tournées
+// (pas d'alignement sur une grille) et effacées sous la taille du pixel (`empreinte` :
+// angle d'un pixel en radians ; 0 : détail complet).
+fn hachage_nuage(i: vec2i) -> f32 {
+    var h = (bitcast<u32>(i.x) * 1597334677u) ^ (bitcast<u32>(i.y) * 3812015801u);
+    h = (h ^ (h >> 16u)) * 2246822519u;
+    h = (h ^ (h >> 13u)) * 3266489917u;
+    return f32(h ^ (h >> 16u)) / 4294967295.0;
+}
+
+fn bruit_nuage(p: vec2f) -> f32 {
+    let i = vec2i(floor(p));
+    let f = fract(p);
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let a = mix(hachage_nuage(i), hachage_nuage(i + vec2i(1, 0)), w.x);
+    let b = mix(hachage_nuage(i + vec2i(0, 1)), hachage_nuage(i + vec2i(1, 1)), w.x);
+    return mix(a, b, w.y);
+}
+
+struct Couche {
+    // altitude et taille des cellules (m), étirement, largeur du bord, opacité, flocons
+    altitude: f32,
+    cellule: f32,
+    etirement: vec2f,
+    bord: f32,
+    opacite: f32,
+    flocons: bool,
+}
+
+fn couche_nuages() -> Couche {
+    switch u32(g.ciel[1].w - 0.5) {
+        case 1u: { return Couche(1200.0, 1500.0, vec2f(0.6, 1.0), 0.22, 1.0, false); }
+        case 2u: { return Couche(4000.0, 450.0, vec2f(1.0, 0.75), 0.16, 0.9, true); }
+        case 3u: { return Couche(9000.0, 4000.0, vec2f(0.12, 1.0), 0.35, 0.6, false); }
+        default: { return Couche(1500.0, 900.0, vec2f(1.0), 0.14, 1.0, false); }
+    }
+}
+
+fn densite_nuages(d: vec3f, empreinte: f32) -> f32 {
     let n = g.ciel[1].y;
-    if n < 0.01 || d.z < 0.015 {
+    if n < 0.01 || d.z < 0.01 {
         return 0.0;
     }
-    let p = d.xy * (1500.0 / d.z) / 2200.0;
+    let c = couche_nuages();
+    var q = d.xy * (c.altitude / d.z) / c.cellule * c.etirement;
+    // déformation lente : contours bourgeonnants plutôt que taches de bruit
+    q += (vec2f(bruit_nuage(q * 0.35 + vec2f(3.1, 7.7)), bruit_nuage(q * 0.35 + vec2f(11.4, 1.9))) - 0.5) * 1.2;
+    // taille d'un pixel dans le plan du bruit (projection sur la couche)
+    var e = empreinte * c.altitude / (c.cellule * d.z * d.z);
     var f = 0.0;
     var a = 0.5;
-    var q = p;
-    for (var i = 0; i < 5; i++) {
-        f += a * bruit_valeur(q);
-        q = q * 2.03 + vec2f(17.3, 9.1);
+    for (var k = 0; k < 6; k++) {
+        var b = bruit_nuage(q);
+        if c.flocons {
+            b = 1.0 - abs(2.0 * b - 1.0);
+        }
+        f += a * mix(0.5, b, 1.0 - smoothstep(0.2, 0.6, e));
+        q = mat2x2f(1.6, 1.2, -1.2, 1.6) * q + vec2f(17.3, 9.1);
+        e *= 2.0;
         a *= 0.5;
     }
-    let seuil = mix(0.72, 0.3, n);
-    return smoothstep(seuil, seuil + 0.18, f) * smoothstep(0.015, 0.12, d.z);
+    // flocons (1 - |2b - 1|) : moyenne plus haute, seuil relevé
+    let seuil = mix(0.72, 0.3, n) + select(0.0, 0.2, c.flocons);
+    return c.opacite * smoothstep(seuil, seuil + c.bord, f / 0.984) * smoothstep(0.01, 0.1, d.z);
 }
 
 // part du ciel couvert (couverture au-delà de 75 %)
@@ -707,18 +754,26 @@ fn part_couvert() -> f32 {
     return smoothstep(0.75, 1.0, g.ciel[1].y);
 }
 
-fn radiance_ciel(d: vec3f, li: Lumiere) -> vec3f {
+// luminance du ciel vu dans la direction d (nuages : vers le gris du ciel couvert) ;
+// `empreinte` : angle d'un pixel (radians, 0 : détail complet)
+fn radiance_ciel(d: vec3f, li: Lumiere, empreinte: f32) -> vec3f {
     let horizon = normalize(vec3f(d.xy, 0.0) + vec3f(1e-6, 0.0, 0.0));
     let couvert = li.gris * (1.0 + 2.0 * max(d.z, 0.0)) / 3.0;
     if d.z >= 0.0 {
         var ciel = lut_ciel(d) * g.ciel[1].x;
-        let dn = densite_nuages(d);
+        let dn = densite_nuages(d, empreinte);
         if dn > 0.0 {
             // nuage : albédo 0,8 sous le soleil (non voilé) et le ciel, plus clair à
-            // contre-jour (diffusion vers l'avant), plus sombre au cœur
-            let e_soleil = g.ciel[0].rgb * max(g.soleil.z, 0.0);
-            let avant = 1.0 + 2.5 * pow(max(dot(d, g.soleil.xyz), 0.0), 6.0);
-            let nuage = 0.8 * (e_soleil * avant * mix(1.0, 0.55, dn) + li.e_ciel) / 3.14159265;
+            // contre-jour (diffusion vers l'avant) ; ombre propre : densité un peu plus
+            // loin vers le soleil (côté opposé au soleil plus sombre, relief des cumulus)
+            let s = g.soleil.xyz;
+            let vers_soleil = normalize(d + normalize(s - d * dot(s, d) + vec3f(1e-6)) * 0.03);
+            let ombre = clamp(densite_nuages(vers_soleil, empreinte * 2.0) * 1.3, 0.0, 1.0);
+            let e_soleil = g.ciel[0].rgb * max(s.z, 0.0);
+            let avant = 1.0 + 2.5 * pow(max(dot(d, s), 0.0), 6.0);
+            let epais = select(1.0, 0.3, g.ciel[1].w > 3.5);
+            let lumineux = mix(1.0, 0.45, ombre * epais) * mix(1.0, 0.85, dn * epais);
+            let nuage = 0.8 * (e_soleil * avant * lumineux + li.e_ciel * mix(1.0, 0.7, dn * epais)) / 3.14159265;
             ciel = mix(ciel, nuage, dn);
         }
         return mix(ciel, couvert, part_couvert());
@@ -773,16 +828,21 @@ fn fs_ciel(e: VarieCiel) -> @location(0) vec4f {
         let demi = max(length(point_ecran(vec2f(1.0, 0.0), -1.0) - centre), 1e-6);
         d = normalize(d + (pres - centre) / demi * 0.58);
     }
+    // angle d'un pixel (dérivées hors branche : contrôle uniforme)
+    let empreinte = length(fwidth(d));
     let li = lumiere();
     // luminance du ciel à l'échelle des surfaces (blanc diffus : éclairement / π)
-    var c = radiance_ciel(d, li) * li.k * 3.14159265;
+    var c = radiance_ciel(d, li, empreinte) * li.k * 3.14159265;
     // disque du soleil (0,27° de rayon apparent, agrandi par la taille du soleil)
     let rayon = 0.0047 * g.ciel[1].z;
     let a = acos(clamp(dot(d, g.soleil.xyz), -1.0, 1.0));
     let w = max(fwidth(a), 1e-5);
     let disque = 1.0 - smoothstep(rayon - w, rayon + w, a);
     c += li.soleil * li.k * disque * 40.0 * select(1.0, 0.0, d.z < 0.0);
-    return vec4f(vers_srgb(compresser(c)), 1.0);
+    // tramage d'un demi-pas de 8 bits (triangulaire) : pas de bandes dans les dégradés
+    let pixel = vec2i(e.clip.xy);
+    let tramage = (hachage_nuage(pixel) + hachage_nuage(pixel + vec2i(7919, 104729)) - 1.0) / 255.0;
+    return vec4f(vers_srgb(compresser(c)) + tramage, 1.0);
 }
 
 // Reflet calculé à l'écran : le rayon réfléchi (p, direction r) avance dans la scène,
@@ -1215,7 +1275,8 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
         var ciel = mix(vec3f(0.42, 0.40, 0.37), mix(vec3f(0.80, 0.86, 0.93), vec3f(0.45, 0.62, 0.85), smoothstep(0.0, 0.8, rv.z)), smoothstep(-0.15, 0.05, rv.z));
         var soleil_reflet = vec3f(1.0);
         if physique {
-            ciel = radiance_ciel(rv, li) * li.k * 3.14159265;
+            // reflet : direction variable d'un pixel à l'autre, nuages sans fin détail
+            ciel = radiance_ciel(rv, li, 0.02) * li.k * 3.14159265;
             soleil_reflet = li.soleil * li.k;
         }
         let f0 = mix(vec3f(0.04), fx.base, fx.metal);

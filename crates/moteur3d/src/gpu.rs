@@ -288,6 +288,7 @@ struct Affichage {
 pub struct CielRendu {
     pub brume: f32,
     pub nuages: f32,
+    pub type_nuages: modele::soleil::TypeNuages,
     pub intensite_soleil: f32,
     pub intensite_ciel: f32,
     pub taille_soleil: f32,
@@ -1077,9 +1078,8 @@ impl Renderer {
             self.ciel.preparer(&self.device, &self.queue, p.direction_soleil, c.brume, c.sol);
             let soleil = crate::ciel::couleur_soleil(p.direction_soleil, c.brume) * c.intensite_soleil;
             g.ciel[0] = [soleil.x, soleil.y, soleil.z, c.exposition.map_or(0.0, |ev| 2f32.powf(ev))];
-            g.ciel[1] = [c.intensite_ciel, c.nuages.clamp(0.0, 1.0), c.taille_soleil.max(0.1), 1.0];
-            let ssr = p.passes.is_empty() && self.n_transp > 0;
-            g.ciel[2] = [c.sol[0], c.sol[1], c.sol[2], if ssr { 1.0 } else { 0.0 }];
+            g.ciel[1] = [c.intensite_ciel, c.nuages.clamp(0.0, 1.0), c.taille_soleil.max(0.1), 1.0 + c.type_nuages as u8 as f32];
+            g.ciel[2] = [c.sol[0], c.sol[1], c.sol[2], f32::from(u8::from(p.passes.is_empty() && self.n_transp > 0))];
         }
         self.queue.write_buffer(&self.globales, 0, as_bytes(std::slice::from_ref(&g)));
 

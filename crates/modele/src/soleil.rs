@@ -147,20 +147,48 @@ impl AmbianceCiel {
             Self::Brumeux => "Brumeux",
         }
     }
-    /// Réglages de l'ambiance (brume, nuages, intensités), le reste inchangé.
+    /// Réglages de l'ambiance (brume, nuages et leur genre, intensités), le reste inchangé.
     pub fn appliquer(self, c: &mut ReglagesCiel) {
-        let (brume, nuages, soleil, ciel) = match self {
-            Self::Clair => (0.15, 0.0, 1.0, 1.0),
-            Self::Voile => (0.35, 0.25, 0.85, 1.0),
-            Self::Nuageux => (0.3, 0.55, 0.7, 0.9),
-            Self::Couvert => (0.45, 0.95, 0.15, 0.75),
-            Self::Brumeux => (0.85, 0.2, 0.5, 0.85),
+        use TypeNuages::*;
+        let (brume, nuages, type_nuages, soleil, ciel) = match self {
+            Self::Clair => (0.15, 0.0, Cumulus, 1.0, 1.0),
+            Self::Voile => (0.35, 0.45, Cirrus, 0.85, 1.0),
+            Self::Nuageux => (0.3, 0.55, Cumulus, 0.7, 0.9),
+            Self::Couvert => (0.45, 0.95, Stratocumulus, 0.15, 0.75),
+            Self::Brumeux => (0.85, 0.2, Cumulus, 0.5, 0.85),
         };
+        c.type_nuages = type_nuages;
         c.ambiance = self;
         c.brume = brume;
         c.nuages = nuages;
         c.intensite_soleil = soleil;
         c.intensite_ciel = ciel;
+    }
+}
+
+/// Genres de nuages du ciel physique (altitude, taille et forme de la couche).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TypeNuages {
+    /// Cumulus : nuages bourgeonnants épars, base vers 1 500 m.
+    #[default]
+    Cumulus,
+    /// Stratocumulus : bancs étendus et plats, vers 1 200 m.
+    Stratocumulus,
+    /// Altocumulus : petits flocons en bancs (ciel pommelé), vers 4 000 m.
+    Altocumulus,
+    /// Cirrus : filaments fins et clairs, vers 9 000 m.
+    Cirrus,
+}
+
+impl TypeNuages {
+    pub const TOUS: [TypeNuages; 4] = [Self::Cumulus, Self::Stratocumulus, Self::Altocumulus, Self::Cirrus];
+    pub fn nom(self) -> &'static str {
+        match self {
+            Self::Cumulus => "Cumulus",
+            Self::Stratocumulus => "Stratocumulus",
+            Self::Altocumulus => "Altocumulus",
+            Self::Cirrus => "Cirrus",
+        }
     }
 }
 
@@ -173,6 +201,7 @@ pub struct ReglagesCiel {
     pub brume: f32,
     /// Couverture nuageuse : 0 à 1.
     pub nuages: f32,
+    pub type_nuages: TypeNuages,
     /// Intensité du soleil et du ciel (1 : valeur physique).
     pub intensite_soleil: f32,
     pub intensite_ciel: f32,
@@ -187,7 +216,7 @@ pub struct ReglagesCiel {
 
 impl Default for ReglagesCiel {
     fn default() -> Self {
-        let mut c = ReglagesCiel { ambiance: AmbianceCiel::Clair, brume: 0.0, nuages: 0.0, intensite_soleil: 1.0, intensite_ciel: 1.0, taille_soleil: 1.0, sol: [120, 115, 100], exposition_auto: true, exposition: 0.0 };
+        let mut c = ReglagesCiel { ambiance: AmbianceCiel::Clair, brume: 0.0, nuages: 0.0, type_nuages: TypeNuages::Cumulus, intensite_soleil: 1.0, intensite_ciel: 1.0, taille_soleil: 1.0, sol: [120, 115, 100], exposition_auto: true, exposition: 0.0 };
         AmbianceCiel::Clair.appliquer(&mut c);
         c
     }
