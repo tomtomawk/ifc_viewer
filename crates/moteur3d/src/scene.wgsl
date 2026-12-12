@@ -1029,6 +1029,19 @@ fn fs_ciel(e: VarieCiel) -> @location(0) vec4f {
     return vec4f(vers_srgb(compresser(c)) + tramage, 1.0);
 }
 
+// Composition en lumière linéaire d'une vitre fermée sur la copie des opaques.
+// La cible mélange en sRGB. Résoudre cible = fond + couverture * (source - fond)
+// pour deux faces identiques, avec assez de couverture pour garder la source dans [0,1].
+fn couche_vitrage(fond: vec3f, transmission: f32, teinte: vec3f, apport: vec3f) -> vec4f {
+    let t2 = transmission * transmission;
+    let cible = vers_srgb(min(vec3f(1.0), vers_lineaire(fond) * teinte * t2 + apport * (1.0 + transmission)));
+    let delta = cible - fond;
+    let marge = select(fond, 1.0 - fond, delta >= vec3f(0.0));
+    let besoin = abs(delta) / max(marge, vec3f(1e-5));
+    let couverture = clamp(max(1.0 - t2, max(besoin.x, max(besoin.y, besoin.z))), 0.001, 1.0);
+    return vec4f(clamp(fond + delta / couverture, vec3f(0.0), vec3f(1.0)), 1.0 - sqrt(1.0 - couverture));
+}
+
 // Reflet calculé à l'écran : le rayon réfléchi (p, direction r) avance dans la scène,
 // projeté à chaque pas sur l'image des surfaces opaques ; touché quand il passe derrière
 // la surface vue à cet endroit (épaisseur bornée). Rend la couleur (déjà exposée,
@@ -1048,37 +1061,37 @@ fn reflet_ecran(p: vec3f, r: vec3f) -> vec4f {
             break;
         }
         let ndc = c.xyz / c.w;
-        if abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0 {
+        if abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
             break;
         }
         let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
         let zs = textureLoad(t_profondeur_lue, clamp(vec2i(uv * taille), vec2i(0), vec2i(taille) - 1), 0).r;
-        if zs <= 0.0 {
-            continue;
-        }
-        // surface vue à cet endroit, distance à l'œil comparée à celle du rayon
+        // Profondeur inversée : un échantillon plus proche a un z supérieur.
+        if zs <= ndc.z { continue; }
         let s = point_ecran(ndc.xy, 1.0 - 2.0 * zs);
-        let dq = length(q - g.eye.xyz);
-        let ds = length(s - g.eye.xyz);
-        if dq > ds && dq - ds < max(pas * 2.5, 0.25) {
+        if length(q - s) < min(3.0, pas * 2.5) {
             // affinage par dichotomie entre le pas précédent et celui-ci
             var a = precedent;
             var b = q;
-            for (var j = 0; j < 6; j++) {
+            for (var j = 0; j < select(6, 4, rapide); j++) {
                 let m = (a + b) * 0.5;
                 let cm = passe.mvp * vec4f(m, 1.0);
                 let nm = cm.xyz / cm.w;
                 let um = vec2f(nm.x * 0.5 + 0.5, 0.5 - nm.y * 0.5);
                 let zm = textureLoad(t_profondeur_lue, clamp(vec2i(um * taille), vec2i(0), vec2i(taille) - 1), 0).r;
-                let sm = point_ecran(nm.xy, 1.0 - 2.0 * zm);
-                if length(m - g.eye.xyz) > length(sm - g.eye.xyz) { b = m; } else { a = m; }
+                if zm > nm.z { b = m; } else { a = m; }
             }
             let cb = passe.mvp * vec4f(b, 1.0);
             let nb = cb.xyz / cb.w;
             let ub = vec2f(nb.x * 0.5 + 0.5, 0.5 - nb.y * 0.5);
+            // La dichotomie peut converger sur une silhouette sans toucher sa surface.
+            let zb = textureLoad(t_profondeur_lue, clamp(vec2i(ub * taille), vec2i(0), vec2i(taille) - 1), 0).r;
+            let ecart = length(b - point_ecran(nb.xy, 1.0 - 2.0 * zb));
+            let confiance = 1.0 - smoothstep(0.035, 0.18 + min(0.12, pas * 0.04), ecart);
+            if confiance <= 0.0 { continue; }
             let couleur = vers_lineaire(textureSampleLevel(t_copie, s_ciel, ub, 0.0).rgb);
             let bord = 1.0 - smoothstep(0.8, 1.0, max(abs(nb.x), abs(nb.y)));
-            return vec4f(couleur, bord * (1.0 - f32(i) / 64.0 * 0.5));
+            return vec4f(couleur, confiance * bord * (1.0 - f32(i) / 64.0 * 0.5));
         }
     }
     return vec4f(0.0);
@@ -1460,6 +1473,7 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
     }
     var c = base * d * eclairement;
     var a = e.c.a;
+    var deja_expose = false;
     if app {
         // reflet du soleil (rugosité, métallique) et émission
         let h = normalize(g.soleil.xyz + vd);
@@ -1492,30 +1506,42 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
         let speculaire = mix(vec3f(min(1.0, 15.0 * r0 * r0) * reflet * 2.0),
             f0 * min(distribution * vis * nl, 24.0) * ombre, fx.metal) * soleil_reflet;
         if fx.alpha < 0.999 {
-            // verre : réflexion d'un vitrage (deux faces, couche) plus forte que 4 %, Fresnel ;
-            // le reste traverse (transmission teintée), corps du verre presque invisible.
-            // Mélange : sortie = c·a + fond·(1 − a), avec a = 1 − transmission.
-            let f0v = r0 * r0;
-            let fv = (f0v + (1.0 - f0v) * pow(1.0 - max(dot(n, vd), 0.0), 5.0)) * poli;
-            // Une vitre fermée traverse deux interfaces. Répartir l'absorption.
+            // Fresnel diélectrique non polarisé, indice de l'apparence Revit.
+            let ct = sqrt(max(0.0, 1.0 - (1.0 - nv * nv) / (indice * indice)));
+            let rs = (nv - indice * ct) / max(nv + indice * ct, 1e-5);
+            let rp = (indice * nv - ct) / max(indice * nv + ct, 1e-5);
+            let fv = 0.5 * (rs * rs + rp * rp) * poli;
             let corps = 1.0 - sqrt(clamp(1.0 - fx.alpha, 0.0, 1.0));
             let transmission = (1.0 - corps) * (1.0 - fv);
-            a = clamp(1.0 - transmission, 0.02, 1.0);
-            // reflets des bâtiments, arbres et sol (calculés à l'écran), ciel ailleurs
-            var envir = ciel;
+            let poids = fv * mix(1.0, ao, 0.5);
+            let diffus = c * corps * (1.0 - fv);
             if physique && g.ciel[2].w > 0.5 {
-                let rr = reflect(-vd, n);
-                let ecran = reflet_ecran(e.pos, rr);
-                envir = mix(ciel, ecran.rgb, ecran.a);
+                let depoli = max(smoothstep(0.2, 0.5, fx.rug), smoothstep(0.55, 0.95, fx.alpha));
+                var envir = ciel;
+                if depoli < 1.0 && poids > 0.0 {
+                    let ecran = reflet_ecran(e.pos, rv);
+                    envir = mix(ciel, ecran.rgb, ecran.a * (1.0 - depoli));
+                }
+                // Verre clair : absorption teintée. Le verre dépoli conserve sa diffusion.
+                let teinte = mix(vec3f(1.0), fx.base, corps * (1.0 - depoli));
+                let fond = textureLoad(t_copie, vec2i(e.clip.xy), 0).rgb;
+                let apport = compresser(envir * poids + speculaire * 4.0 + diffus * depoli + fx.emis);
+                let couche = couche_vitrage(fond, transmission, teinte, apport);
+                c = couche.rgb;
+                a = couche.a;
+                deja_expose = true;
+            } else {
+                a = clamp(1.0 - transmission, 0.02, 1.0);
+                c = (ciel * poids + speculaire * 4.0 + diffus + fx.emis) / a;
             }
-            let reflechi = envir * fv * mix(1.0, ao, 0.5) + speculaire * 4.0;
-            c = (reflechi + c * corps * (1.0 - fv) + fx.emis) / a;
         } else {
             c = c * (1.0 - part) + ciel * part * mix(1.0, ao, 0.5) + speculaire + fx.emis;
             a = max(fx.alpha, max(part.r, max(part.g, part.b)));
         }
     }
-    c = select(min(c, vec3f(1.0)), vers_srgb(compresser(c)), physique);
+    if !deja_expose {
+        c = select(min(c, vec3f(1.0)), vers_srgb(compresser(c)), physique);
+    }
     if motifs && arriere != 0 {
         c = mix(c, e.c.rgb, trait_arriere);
     }
