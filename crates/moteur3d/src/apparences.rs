@@ -11,13 +11,42 @@ pub const MAX_COUCHES: usize = 64;
 
 /// Image ramenée au carré de `COTE_TEXTURE`, avec ses mipmaps (RGBA). None : illisible.
 pub fn image_et_mipmaps(chemin: &str) -> Option<Arc<Vec<Vec<u8>>>> {
-    let mut i = image::open(chemin).ok()?.resize_exact(COTE_TEXTURE, COTE_TEXTURE, image::imageops::FilterType::Triangle).to_rgba8();
-    let mut mips = vec![i.as_raw().clone()];
-    while i.width() > 1 {
-        i = image::imageops::resize(&i, i.width() / 2, i.height() / 2, image::imageops::FilterType::Triangle);
-        mips.push(i.as_raw().clone());
+    let i = image::open(chemin).ok()?.resize_exact(COTE_TEXTURE, COTE_TEXTURE, image::imageops::FilterType::Triangle).into_rgba8();
+    let mut mips = vec![i.into_raw()];
+    let mut cote = COTE_TEXTURE as usize;
+    while cote > 1 {
+        mips.push(reduire(mips.last()?, cote));
+        cote /= 2;
     }
     Some(Arc::new(mips))
+}
+
+/// Filtre 2 × 2 exact pour les niveaux de taille moitié. La couleur des texels
+/// transparents ne doit pas teinter les contours des atlas de feuillage.
+fn reduire(rgba: &[u8], cote: usize) -> Vec<u8> {
+    let mut sortie = Vec::with_capacity(cote * cote);
+    let largeur = 4 * cote;
+    for lignes in rgba.chunks_exact(2 * largeur) {
+        let (a, b) = lignes.split_at(largeur);
+        for (haut, bas) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+            let [p, q, r, s] = [haut[3], haut[7], bas[3], bas[7]].map(u32::from);
+            let alpha = p + q + r + s;
+            for k in 0..3 {
+                let v = haut[k] as u32 * p + haut[k+4] as u32 * q + bas[k] as u32 * r + bas[k+4] as u32 * s;
+                sortie.push(((v + alpha/2) / alpha.max(1)) as u8);
+            }
+            sortie.push(((alpha + 2) / 4) as u8);
+        }
+    }
+    sortie
+}
+
+#[test]
+fn feuille_sur_fond_transparent() {
+    let mut bloc = [0;16];
+    bloc[..4].copy_from_slice(&[80,150,30,255]);
+    assert_eq!(reduire(&bloc, 2), [80,150,30,64]);
+    assert_eq!(reduire(&[255;64], 4), [255;16]);
 }
 
 /// Tableau de textures des apparences : une couche par image (mipmaps), une couche

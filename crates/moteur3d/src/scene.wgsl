@@ -51,11 +51,12 @@ struct Varie {
     @location(6) @interpolate(flat) annot: u32,
     // trait : point du segment (centre de la bande) au même endroit, repère de découpe
     @location(7) centre: vec4f,
-    @location(8) @interpolate(flat) placement: vec4f,
+    @location(8) placement: vec4f,
     @location(9) @interpolate(flat) rang: i32,
 }
 
 fn uv_place(uv: vec2f, p: vec4f) -> vec2f {
+    if p.w > 1.5 { return p.xy; }
     if p.z == 0.0 && p.w == 0.0 {
         return uv;
     }
@@ -66,7 +67,7 @@ fn uv_place(uv: vec2f, p: vec4f) -> vec2f {
 fn normale_projection(e: Varie) -> vec3f {
     let normale = normalize(e.n);
     let face = cross(dpdx(e.pos), dpdy(e.pos));
-    if any(e.placement.zw != vec2f(0.0)) && dot(face, face) > 1e-24 {
+    if e.placement.w < 1.5 && any(e.placement.zw != vec2f(0.0)) && dot(face, face) > 1e-24 {
         return normalize(select(-face, face, dot(face, normale) >= 0.0));
     }
     return normale;
@@ -231,7 +232,7 @@ fn vs_trait(s: Segment, @builtin(vertex_index) i: u32) -> Varie {
 
 // Herbe en volume : la surface redessinée en couches (une instance par couche) jusqu'à
 // la hauteur des brins ; chaque couche ne garde que la tranche des brins à sa hauteur.
-const COUCHES_HERBE: u32 = 20u;
+
 
 struct VarieHerbe {
     @builtin(position) clip: vec4f,
@@ -251,7 +252,7 @@ fn vs_herbe(s: Sommet, @builtin(instance_index) i: u32) -> VarieHerbe {
     if rang_valide(rang) {
         h = apparences[rang * 22 + 2].y * 0.001;
     }
-    let f = (f32(i) + 1.0) / f32(COUCHES_HERBE);
+    let f = (f32(i) + 1.0) / g.echantillon.z;
     let n = normalize(s.normale.xyz);
     let p = s.pos + n * h * f;
     o.pos = p;
@@ -302,22 +303,22 @@ fn brin_herbe(uv: vec2f, taille: f32, j: f32, voisin: bool, touffe: f32, f: f32,
     // jusqu'ici
     let cellule = floor(q0) - select(vec2f(0.0), round(axe_r), voisin);
     let local = q0 - cellule - 0.5;
-    let g = cellule + vec2f(17.3, 5.9) * j;
-    let hb = (0.35 + 0.65 * hachage(g + vec2f(2.7, 9.1))) * (0.6 + 0.55 * touffe);
+    let graine = cellule + vec2f(17.3, 5.9) * j;
+    let hb = (0.35 + 0.65 * hachage(graine + vec2f(2.7, 9.1))) * (0.6 + 0.55 * touffe);
     b.t = f / hb;
     if b.t > haut {
         return b;
     }
-    let a = hachage(g + vec2f(3.9, 4.4)) * 6.2832;
+    let a = hachage(graine + vec2f(3.9, 4.4)) * 6.2832;
     let large = vec2f(cos(a), sin(a));
     let plat = vec2f(-large.y, large.x);
-    let pied = (vec2f(hachage(g + vec2f(1.3, 6.1)), hachage(g + vec2f(8.4, 2.2))) - 0.5) * 0.5;
-    let courbe = (hachage(g + vec2f(7.1, 3.3)) - 0.5) * 0.6 * b.t * b.t;
+    let pied = (vec2f(hachage(graine + vec2f(1.3, 6.1)), hachage(graine + vec2f(8.4, 2.2))) - 0.5) * 0.5;
+    let courbe = (hachage(graine + vec2f(7.1, 3.3)) - 0.5) * 0.6 * b.t * b.t;
     var d = local - pied - plat * courbe;
     if lg > 1e-4 {
         let s = clamp(dot(d, axe_r), 0.0, lg);
         d -= axe_r * s;
-        b.t = (f + s / max(par_couche, 1e-4) / f32(COUCHES_HERBE)) / hb;
+        b.t = (f + s / max(par_couche, 1e-4) / g.echantillon.z) / hb;
     }
     if b.t >= 1.0 || b.t > haut {
         return b;
@@ -329,7 +330,7 @@ fn brin_herbe(uv: vec2f, taille: f32, j: f32, voisin: bool, touffe: f32, f: f32,
     let inv = transpose(rot);
     b.plat = inv * plat;
     b.pied = inv * (cellule + 0.5 + pied - vec2f(0.37, 0.71) * j) * taille;
-    b.teinte = hachage(g + vec2f(5.3, 1.7));
+    b.teinte = hachage(graine + vec2f(5.3, 1.7));
     return b;
 }
 
@@ -343,6 +344,8 @@ fn fs_herbe(e: VarieHerbe) -> @location(0) vec4f {
     let k = e.rang * 22;
     let regard = select(e.pos - g.eye.xyz, passe.view_dir.xyz, g.eye.w > 0.5);
     let dist = length(e.pos - g.eye.xyz);
+    let portee = select(32.0, 14.0, g.echantillon.w > 0.5);
+    if dist >= portee { discard; }
     // cellules de 20 mm près de la caméra (trois réseaux : environ 7 500 brins par m²) ; au
     // loin la cellule double par niveau (jusqu'à 160 mm) pour couvrir au moins 6 pixels,
     // passage d'un niveau au suivant tramé cellule par cellule (pas de couture nette)
@@ -354,7 +357,7 @@ fn fs_herbe(e: VarieHerbe) -> @location(0) vec4f {
     let niveau = niveau0 + select(0.0, 1.0, hachage(floor(uv / (20.0 * exp2(niveau0))) + vec2f(4.2, 8.6)) < niveau_f - niveau0);
     let taille = 20.0 * exp2(niveau);
     // brins effacés quand la cellule couvre moins de 3 pixels (pas de moiré), et au loin
-    let fondu = (1.0 - smoothstep(0.17, 0.35, empreinte / taille)) * (1.0 - smoothstep(30.0, 60.0, dist));
+    let fondu = (1.0 - smoothstep(0.17, 0.35, empreinte / taille)) * (1.0 - smoothstep(portee * 0.5, portee, dist));
     if e.fraction > fondu {
         discard;
     }
@@ -363,7 +366,7 @@ fn fs_herbe(e: VarieHerbe) -> @location(0) vec4f {
     var par_couche = 0.0;
     let horiz = length(regard.xy);
     if sol && horiz > 1e-6 {
-        let ecart = apparences[k + 2].y / f32(COUCHES_HERBE);
+        let ecart = apparences[k + 2].y / g.echantillon.z;
         axe = regard.xy / horiz;
         par_couche = ecart / taille / max(abs(regard.z) / horiz, 0.05);
     }
@@ -813,18 +816,22 @@ fn densite_volume(p: vec3f, c: Couche, epaisseur: f32, detail: f32) -> f32 {
     var f = champ_nuages(p.xy + w * grand * 0.8, c, max(detail, 0.0) / c.cellule, 4);
     f += (bruit3(p / (c.cellule * 0.3) + vec3f(1.7, 4.2, 9.3)) - 0.5) * 0.18;
     let coeur = clamp((f - seuil_nuages(c)) / (c.bord + 0.12), 0.0, 1.0);
-    // base plate, sommet en dôme (seuls les cœurs montent haut)
-    let profil = smoothstep(0.0, 0.06, h) * (1.0 - smoothstep(0.25, 1.0, h));
+    // Base ondulée, sommet en dôme (seuls les cœurs montent haut)
+    // Le même bruit que celui du contour décale la condensation à la base.
+    let base = 0.035 + 0.065 * w.x;
+    let profil = smoothstep(base, base + 0.085, h) * (1.0 - smoothstep(0.25, 1.0, h));
     var dens = clamp(coeur - (1.0 - profil), 0.0, 1.0);
     if dens <= 0.0 || detail < 0.0 {
         return dens;
     }
     // érosion des bords : bourgeons au sommet, effilochage à la base
     let echelle = c.cellule * 0.12;
-    let fin = 1.0 - smoothstep(0.15, 0.5, detail / echelle);
-    let b = 0.6 * bruit3(p / echelle) + 0.3 * bruit3(p / echelle * 2.6 + vec3f(5.2, 1.3, 7.1)) + 0.1 * bruit3(p / echelle * 6.1 + vec3f(2.9, 8.4, 3.3));
-    let erosion = mix(0.5, b, fin) * mix(0.6, 0.35, h);
-    return clamp((dens - erosion) / (1.0 - erosion), 0.0, 1.0);
+    let fin = 1.0 - smoothstep(0.25, 0.7, detail / echelle);
+    let q = p / echelle;
+    let b = 0.42 * bruit3(q) + 0.31 * bruit3(q * 2.6 + vec3f(5.2, 1.3, 7.1))
+        + 0.19 * bruit3(q * 6.1 + vec3f(2.9, 8.4, 3.3)) + 0.08 * bruit3(q * 12.7);
+    let erosion = clamp(0.5 + (b - 0.5) * 1.65 * fin, 0.0, 1.0) * mix(0.62, 0.44, h);
+    return smoothstep(0.0, 0.57, (dens - erosion) / (1.0 - erosion));
 }
 
 fn phase_hg(cos_t: f32, k: f32) -> f32 {
@@ -858,7 +865,7 @@ fn nuages_volume(d: vec3f, li: Lumiere, empreinte: f32, decalage: f32) -> vec4f 
     for (var i = 0; i < n; i++) {
         let t = t0 + (f32(i) + decalage) * dt;
         let p = d * t;
-        let dens = densite_volume(p, c, epaisseur, max(empreinte * t, dt * 0.5));
+        let dens = densite_volume(p, c, epaisseur, empreinte * t * 0.6);
         if dens <= 0.0 {
             continue;
         }
@@ -875,8 +882,12 @@ fn nuages_volume(d: vec3f, li: Lumiere, empreinte: f32, decalage: f32) -> vec4f 
         // diffusion multiple approchée : une part de la lumière traverse plus loin
         let soleil = e_soleil * phase * (exp(-tau) + 0.35 * exp(-tau * 0.2));
         let h = clamp((p.z - c.altitude) / epaisseur, 0.0, 1.0);
-        let ciel = li.e_ciel * mix(0.45, 1.0, h);
-        let l = 0.85 * (soleil + ciel) / 3.14159265;
+        // Le bas du volume reçoit moins de ciel. Les bords éclairés à
+        // contre-jour diffusent davantage que le cœur dense.
+        let ouverture = mix(0.23, 1.0, smoothstep(0.0, 0.85, h)) * mix(0.72, 1.0, exp(-tau));
+        let ciel = li.e_ciel * vec3f(0.91, 0.96, 1.0) * ouverture;
+        let lisere = 0.42 * smoothstep(0.55, 1.0, cos_t) * exp(-tau) * (1.0 - dens);
+        let l = 0.85 * (soleil * (1.0 + lisere) + ciel) / 3.14159265;
         let a = 1.0 - exp(-dens * sigma * dt);
         // perspective aérienne
         let voile = exp(-t / 28000.0);
@@ -930,7 +941,8 @@ fn radiance_ciel(d: vec3f, li: Lumiere, empreinte: f32) -> vec3f {
     let couvert = li.gris * (1.0 + 2.0 * max(d.z, 0.0)) / 3.0;
     if d.z >= 0.0 {
         var ciel = lut_ciel(d) * g.ciel[1].x;
-        let dn = select(densite_nuages(d, empreinte), 0.0, volumetrique());
+        var dn = 0.0;
+        if !volumetrique() { dn = densite_nuages(d, empreinte); }
         if volumetrique() {
             let v = textureSampleLevel(t_nuages, s_ciel, uv_nuages(d), 0.0);
             ciel = ciel * (1.0 - v.a) + v.rgb;
@@ -1017,55 +1029,69 @@ fn fs_ciel(e: VarieCiel) -> @location(0) vec4f {
     return vec4f(vers_srgb(compresser(c)) + tramage, 1.0);
 }
 
+// Composition en lumière linéaire d'une vitre fermée sur la copie des opaques.
+// La cible mélange en sRGB. Résoudre cible = fond + couverture * (source - fond)
+// pour deux faces identiques, avec assez de couverture pour garder la source dans [0,1].
+fn couche_vitrage(fond: vec3f, transmission: f32, teinte: vec3f, apport: vec3f) -> vec4f {
+    let t2 = transmission * transmission;
+    let cible = vers_srgb(min(vec3f(1.0), vers_lineaire(fond) * teinte * t2 + apport * (1.0 + transmission)));
+    let delta = cible - fond;
+    let marge = select(fond, 1.0 - fond, delta >= vec3f(0.0));
+    let besoin = abs(delta) / max(marge, vec3f(1e-5));
+    let couverture = clamp(max(1.0 - t2, max(besoin.x, max(besoin.y, besoin.z))), 0.001, 1.0);
+    return vec4f(clamp(fond + delta / couverture, vec3f(0.0), vec3f(1.0)), 1.0 - sqrt(1.0 - couverture));
+}
+
 // Reflet calculé à l'écran : le rayon réfléchi (p, direction r) avance dans la scène,
 // projeté à chaque pas sur l'image des surfaces opaques ; touché quand il passe derrière
 // la surface vue à cet endroit (épaisseur bornée). Rend la couleur (déjà exposée,
 // linéaire) et la confiance (0 : rien trouvé, bords de l'image estompés).
 fn reflet_ecran(p: vec3f, r: vec3f) -> vec4f {
     let taille = vec2f(textureDimensions(t_profondeur_lue));
-    var pas = 0.15;
+    let rapide = g.echantillon.w > 0.5;
+    var pas = select(0.15, 0.25, rapide);
     var q = p + r * 0.05;
     var precedent = q;
-    for (var i = 0; i < 64; i++) {
+    for (var i = 0; i < select(64, 24, rapide); i++) {
         precedent = q;
         q += r * pas;
-        pas *= 1.09;
+        pas *= select(1.09, 1.22, rapide);
         let c = passe.mvp * vec4f(q, 1.0);
         if c.w <= 1e-4 {
             break;
         }
         let ndc = c.xyz / c.w;
-        if abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0 {
+        if abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
             break;
         }
         let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
         let zs = textureLoad(t_profondeur_lue, clamp(vec2i(uv * taille), vec2i(0), vec2i(taille) - 1), 0).r;
-        if zs <= 0.0 {
-            continue;
-        }
-        // surface vue à cet endroit, distance à l'œil comparée à celle du rayon
+        // Profondeur inversée : un échantillon plus proche a un z supérieur.
+        if zs <= ndc.z { continue; }
         let s = point_ecran(ndc.xy, 1.0 - 2.0 * zs);
-        let dq = length(q - g.eye.xyz);
-        let ds = length(s - g.eye.xyz);
-        if dq > ds && dq - ds < max(pas * 2.5, 0.25) {
+        if length(q - s) < min(3.0, pas * 2.5) {
             // affinage par dichotomie entre le pas précédent et celui-ci
             var a = precedent;
             var b = q;
-            for (var j = 0; j < 6; j++) {
+            for (var j = 0; j < select(6, 4, rapide); j++) {
                 let m = (a + b) * 0.5;
                 let cm = passe.mvp * vec4f(m, 1.0);
                 let nm = cm.xyz / cm.w;
                 let um = vec2f(nm.x * 0.5 + 0.5, 0.5 - nm.y * 0.5);
                 let zm = textureLoad(t_profondeur_lue, clamp(vec2i(um * taille), vec2i(0), vec2i(taille) - 1), 0).r;
-                let sm = point_ecran(nm.xy, 1.0 - 2.0 * zm);
-                if length(m - g.eye.xyz) > length(sm - g.eye.xyz) { b = m; } else { a = m; }
+                if zm > nm.z { b = m; } else { a = m; }
             }
             let cb = passe.mvp * vec4f(b, 1.0);
             let nb = cb.xyz / cb.w;
             let ub = vec2f(nb.x * 0.5 + 0.5, 0.5 - nb.y * 0.5);
+            // La dichotomie peut converger sur une silhouette sans toucher sa surface.
+            let zb = textureLoad(t_profondeur_lue, clamp(vec2i(ub * taille), vec2i(0), vec2i(taille) - 1), 0).r;
+            let ecart = length(b - point_ecran(nb.xy, 1.0 - 2.0 * zb));
+            let confiance = 1.0 - smoothstep(0.035, 0.18 + min(0.12, pas * 0.04), ecart);
+            if confiance <= 0.0 { continue; }
             let couleur = vers_lineaire(textureSampleLevel(t_copie, s_ciel, ub, 0.0).rgb);
             let bord = 1.0 - smoothstep(0.8, 1.0, max(abs(nb.x), abs(nb.y)));
-            return vec4f(couleur, bord * (1.0 - f32(i) / 64.0 * 0.5));
+            return vec4f(couleur, confiance * bord * (1.0 - f32(i) / 64.0 * 0.5));
         }
     }
     return vec4f(0.0);
@@ -1159,7 +1185,7 @@ fn projection_face(n0: vec3f, uvm: vec2f, dxm: vec2f, dym: vec2f, placement: vec
     let vert = abs(n0.z) <= 0.7;
     let u = select(vec3f(1.0, 0.0, 0.0), normalize(vec3f(-n0.y, n0.x, 0.0) + vec3f(1e-6, 0.0, 0.0)), vert);
     let v = select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), vert);
-    let rot = select(placement.zw, vec2f(1.0, 0.0), all(placement.zw == vec2f(0.0)));
+    let rot = select(placement.zw, vec2f(1.0, 0.0), placement.w > 1.5 || all(placement.zw == vec2f(0.0)));
     return Projection(uvm, dxm, dym, u * rot.x + v * rot.y, v * rot.x - u * rot.y);
 }
 
@@ -1264,7 +1290,7 @@ fn effet_apparence(r: i32, pr: Projection, n0: vec3f, n: vec3f, base: vec3f, vd:
         let h0 = carte(k, 3, uv, dx, dy).r;
         let hx = carte(k, 3, uv + vec2f(pas.x, 0.0), dx, dy).r;
         let hy = carte(k, 3, uv + vec2f(0.0, pas.y), dx, dy).r;
-        let gr = vec2f(hx - h0, hy - h0) / pas * max(p2.x, 2.0) * intensite(k, 3);
+        let gr = vec2f(hx - h0, hy - h0) / pas * max(p2.x, 0.01) * intensite(k, 3);
         e.n = normalize(e.n - u * gr.x - v * gr.y);
     }
     if a_carte(k, 4) {
@@ -1385,7 +1411,7 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
     // apparence du matériau (rang porté par le sommet)
     var app = false;
     var fx: Effet;
-    if materiaux {
+    if materiaux || e.placement.w > 1.5 {
         if e.rendu.a > 0.5 {
             base = e.rendu.rgb;
         }
@@ -1424,6 +1450,17 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
             let e_n = li.e_ciel * (0.5 + 0.5 * n.z) + e_sol * (0.5 - 0.5 * n.z);
             let ombre_n = mix(ombre, 1.0, 0.85 * part_couvert());
             eclairement = (li.soleil * ndl * ombre_n * mix(1.0, ao, 0.35) + e_n * ao) * li.k;
+            // Approximation ponctuelle, 500 lux pour une surface blanche de référence.
+            for (var i = 0; i < 16; i += 2) {
+                let src = g.sources[i];
+                if src.w <= 0.0 { break; }
+                let rayon = src.xyz - e.pos;
+                let d2 = max(dot(rayon, rayon), 0.04);
+                if d2 < src.w {
+                    let attenuation = (1.0 - smoothstep(0.5 * src.w, src.w, d2)) / d2;
+                    eclairement += g.sources[i+1].rgb * (ao * max(dot(n, rayon), 0.0) * inverseSqrt(d2) * attenuation / 500.0);
+                }
+            }
             d = 1.0;
         }
     } else if sans_eclairage || blanc {
@@ -1436,6 +1473,7 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
     }
     var c = base * d * eclairement;
     var a = e.c.a;
+    var deja_expose = false;
     if app {
         // reflet du soleil (rugosité, métallique) et émission
         let h = normalize(g.soleil.xyz + vd);
@@ -1451,35 +1489,59 @@ fn fs_main(e: Varie) -> @location(0) vec4f {
             ciel = radiance_ciel(rv, li, 0.02) * li.k * 3.14159265;
             soleil_reflet = li.soleil * li.k;
         }
-        let f0 = mix(vec3f(0.04), fx.base, fx.metal);
+        let indice = clamp(apparences[e.rang * 22 + 2].z, 1.0, 3.0);
+        let r0 = (indice - 1.0) / (indice + 1.0);
+        let f0 = mix(vec3f(r0 * r0), fx.base, fx.metal);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(n, vd), 0.0), 5.0);
-        let poli = (1.0 - fx.rug) * (1.0 - fx.rug);
+        let poli = mix((1.0 - fx.rug) * (1.0 - fx.rug), 1.0 - 0.68 * fx.rug, fx.metal);
         let part = fresnel * poli;
-        let speculaire = mix(vec3f(0.6), f0, fx.metal) * reflet * 2.0 * soleil_reflet;
+        // Lobe spéculaire GGX pour le métal. La rugosité élargit la surbrillance.
+        let nh = clamp(dot(n, h), 0.0, 1.0);
+        let nl = max(dot(n, g.soleil.xyz), 0.0);
+        let nv = max(dot(n, vd), 0.0);
+        let a2 = max(0.0025, fx.rug * fx.rug * fx.rug * fx.rug);
+        let denom = nh * nh * (a2 - 1.0) + 1.0;
+        let distribution = a2 / max(denom * denom, 1e-6);
+        let vis = 0.5 / max(nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2), 1e-4);
+        let speculaire = mix(vec3f(min(1.0, 15.0 * r0 * r0) * reflet * 2.0),
+            f0 * min(distribution * vis * nl, 24.0) * ombre, fx.metal) * soleil_reflet;
         if fx.alpha < 0.999 {
-            // verre : réflexion d'un vitrage (deux faces, couche) plus forte que 4 %, Fresnel ;
-            // le reste traverse (transmission teintée), corps du verre presque invisible.
-            // Mélange : sortie = c·a + fond·(1 − a), avec a = 1 − transmission.
-            let f0v = 0.12;
-            let fv = (f0v + (1.0 - f0v) * pow(1.0 - max(dot(n, vd), 0.0), 5.0)) * poli;
-            // l'intérieur vu à travers un vitrage paraît plus sombre que l'extérieur
-            let transmission = (1.0 - fx.alpha) * (1.0 - fv) * 0.8;
-            a = clamp(1.0 - transmission, 0.02, 1.0);
-            // reflets des bâtiments, arbres et sol (calculés à l'écran), ciel ailleurs
-            var envir = ciel;
+            // Fresnel diélectrique non polarisé, indice de l'apparence Revit.
+            let ct = sqrt(max(0.0, 1.0 - (1.0 - nv * nv) / (indice * indice)));
+            let rs = (nv - indice * ct) / max(nv + indice * ct, 1e-5);
+            let rp = (indice * nv - ct) / max(indice * nv + ct, 1e-5);
+            let fv = 0.5 * (rs * rs + rp * rp) * poli;
+            let corps = 1.0 - sqrt(clamp(1.0 - fx.alpha, 0.0, 1.0));
+            let transmission = (1.0 - corps) * (1.0 - fv);
+            let poids = fv * mix(1.0, ao, 0.5);
+            let diffus = c * corps * (1.0 - fv);
             if physique && g.ciel[2].w > 0.5 {
-                let rr = reflect(-vd, n);
-                let ecran = reflet_ecran(e.pos, rr);
-                envir = mix(ciel, ecran.rgb, ecran.a);
+                let depoli = max(smoothstep(0.2, 0.5, fx.rug), smoothstep(0.55, 0.95, fx.alpha));
+                var envir = ciel;
+                if depoli < 1.0 && poids > 0.0 {
+                    let ecran = reflet_ecran(e.pos, rv);
+                    envir = mix(ciel, ecran.rgb, ecran.a * (1.0 - depoli));
+                }
+                // Verre clair : absorption teintée. Le verre dépoli conserve sa diffusion.
+                let teinte = mix(vec3f(1.0), fx.base, corps * (1.0 - depoli));
+                let fond = textureLoad(t_copie, vec2i(e.clip.xy), 0).rgb;
+                let apport = compresser(envir * poids + speculaire * 4.0 + diffus * depoli + fx.emis);
+                let couche = couche_vitrage(fond, transmission, teinte, apport);
+                c = couche.rgb;
+                a = couche.a;
+                deja_expose = true;
+            } else {
+                a = clamp(1.0 - transmission, 0.02, 1.0);
+                c = (ciel * poids + speculaire * 4.0 + diffus + fx.emis) / a;
             }
-            let reflechi = envir * fv * mix(1.0, ao, 0.5) + speculaire * 4.0;
-            c = (reflechi + c * fx.alpha * (1.0 - fv) + fx.emis) / a;
         } else {
             c = c * (1.0 - part) + ciel * part * mix(1.0, ao, 0.5) + speculaire + fx.emis;
             a = max(fx.alpha, max(part.r, max(part.g, part.b)));
         }
     }
-    c = select(min(c, vec3f(1.0)), vers_srgb(compresser(c)), physique);
+    if !deja_expose {
+        c = select(min(c, vec3f(1.0)), vers_srgb(compresser(c)), physique);
+    }
     if motifs && arriere != 0 {
         c = mix(c, e.c.rgb, trait_arriere);
     }

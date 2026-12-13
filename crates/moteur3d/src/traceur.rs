@@ -185,6 +185,7 @@ fn lineaire(c: u8) -> f32 {
 }
 
 pub struct Traceur {
+    sources: Vec<crate::sources::Source>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     egui: std::sync::Arc<egui::mutex::RwLock<egui_wgpu::Renderer>>,
@@ -225,6 +226,11 @@ struct Cible {
 }
 
 impl Traceur {
+    pub fn upload_sources(&mut self, sources: &[crate::sources::Source]) {
+        self.sources = sources.to_vec();
+        self.dernier = None;
+    }
+
     pub fn new(rs: &egui_wgpu::RenderState) -> Self {
         let device = rs.device.clone();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("traceur"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
@@ -281,7 +287,8 @@ impl Traceur {
         let filtres = ["a_trous_1", "a_trous_2", "a_trous_3"].map(calcul);
         let vide = |label| Self::tampon_de(&device, label, &[0u8; 32], wgpu::BufferUsages::STORAGE);
         Traceur {
-            uniformes: device.create_buffer(&wgpu::BufferDescriptor { label: Some("traceur : réglages"), size: 128, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            sources: Vec::new(),
+            uniformes: device.create_buffer(&wgpu::BufferDescriptor { label: Some("traceur : réglages"), size: 384, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             noeuds: vide("traceur : arbre"),
             positions: vide("traceur : positions"),
             normales: vide("traceur : normales"),
@@ -442,7 +449,16 @@ impl Traceur {
                 positions.push([p[0], p[1], p[2], w]);
             }
             normales.push([paquet(sommets[t[0] as usize].normal), paquet(sommets[t[1] as usize].normal), paquet(sommets[t[2] as usize].normal), 0]);
-            places.push(placements.get(t[0] as usize).copied().unwrap_or([0.0; 4]));
+            let mut pl = placements.get(t[0] as usize).copied().unwrap_or([0.0; 4]);
+            if pl[3] > 1.5 {
+                // Trois couples UV normalisés, sans agrandir le tampon par triangle.
+                for (j, i) in t.iter().enumerate() {
+                    let uv = placements.get(*i as usize).copied().unwrap_or_default();
+                    let entier = |x: f32| (x.clamp(0., 1.) * 65535.).round() as u32;
+                    pl[j] = f32::from_bits(entier(uv[0]) | (entier(uv[1]) << 16));
+                }
+            }
+            places.push(pl);
         }
         let usage = wgpu::BufferUsages::STORAGE;
         self.noeuds = Self::tampon_de(&self.device, "traceur : arbre", crate::gpu::as_bytes(&arbre.noeuds), usage);
@@ -535,8 +551,10 @@ impl Traceur {
         // filtrage à mesure que l'image converge
         let fin = self.echantillons + passes;
         let passes_filtre: u32 = if fin < 128 { 3 } else if fin < 512 { 2 } else { 1 };
+        let sources = crate::sources::proches(&self.sources, p.inverse_vue_proj.project_point3(Vec3::Z));
         for _ in 0..passes {
-            let mut u = [0u32; 32];
+            let mut u = [0u32; 96];
+            for (dst, x) in u[32..].iter_mut().zip(sources.iter().flatten()) { *dst = x.to_bits(); }
             let m = p.inverse_vue_proj.to_cols_array();
             for (k, x) in m.iter().enumerate() {
                 u[k] = x.to_bits();
@@ -554,7 +572,7 @@ impl Traceur {
             u[31] = passes_filtre;
             // une écriture par passe : copiée dans l'ordre des commandes
             let tampon = Self::tampon_de(&self.device, "traceur : réglages de la passe", crate::gpu::as_bytes(&u), wgpu::BufferUsages::COPY_SRC);
-            enc.copy_buffer_to_buffer(&tampon, 0, &self.uniformes, 0, 128);
+            enc.copy_buffer_to_buffer(&tampon, 0, &self.uniformes, 0, 384);
             let mut passe = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("traceur"), timestamp_writes: None });
             passe.set_pipeline(&self.pipeline);
             passe.set_bind_group(0, &c.groupe, &[]);

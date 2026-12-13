@@ -18,6 +18,7 @@ struct Reglages {
     expo_auto: u32,
     // passes du filtre à trous (1 à 3) : l'image affichée lit A (impair) ou B (2)
     passes_filtre: u32,
+    sources: array<vec4f, 16>,
 }
 
 @group(0) @binding(0) var<uniform> r: Reglages;
@@ -223,7 +224,7 @@ fn decoupe(k: u32, p: vec3f, u: f32, v: f32, empreinte: f32) -> bool {
     if m == 0u || materiaux[12u * (m - 1u) + 6u].x < 0.0 {
         return false;
     }
-    let j = projection(k, p, normale_sommets(k, u, v));
+    let j = projection(k, p, normale_sommets(k, u, v), vec2f(u, v));
     let c = carte(m - 1u, 6u, j.uv, empreinte);
     let lod = c.w;
     let seuil = 0.5 * (1.0 - clamp((lod - 2.0) * 0.1, 0.0, 0.55));
@@ -296,8 +297,14 @@ struct Projection {
     v: vec3f,
 }
 
-fn projection(k: u32, p: vec3f, nv: vec3f) -> Projection {
+fn projection(k: u32, p: vec3f, nv: vec3f, bary: vec2f) -> Projection {
     let pl = places[k];
+    if pl.w > 1.5 {
+        let a = unpack2x16unorm(bitcast<u32>(pl.x));
+        let b = unpack2x16unorm(bitcast<u32>(pl.y));
+        let c = unpack2x16unorm(bitcast<u32>(pl.z));
+        return Projection((a + bary.x * (b-a) + bary.y * (c-a)) * 1000.0, vec3f(1,0,0), vec3f(0,1,0));
+    }
     // normale de projection : celle de la face si le placement est connu (orientée comme
     // celle des sommets), sinon celle des sommets
     var nuv = nv;
@@ -431,7 +438,7 @@ fn surface(x: Impact, o: vec3f, d: vec3f, empreinte_rayon: vec2f) -> Surface {
         rugosite = a0.w;
         let a2 = materiaux[12u * (m - 1u) + 2u];
         let empreinte = empreinte_rayon.x + x.t * empreinte_rayon.y;
-        let j = projection(k, p, nv);
+        let j = projection(k, p, nv, vec2f(x.u, x.v));
         if a2.x >= 0.0 {
             albedo = mix(albedo, lineaire(carte(m - 1u, 2u, j.uv, empreinte).rgb * a0.rgb), a2.y);
         }
@@ -599,7 +606,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         // vitrage : la lumière traverse (teintée), un peu de reflet
         let cosi = max(dot(n, -d), 0.0);
         let rapport = (indice - 1.0) / (indice + 1.0);
-        let f0 = mix(vec3f(select(0.04, rapport * rapport, transp > 0.0)), albedo, metal);
+        let f0 = mix(vec3f(rapport * rapport), albedo, metal);
         let fresnel = f0 + (1.0 - f0) * pow(1.0 - cosi, 5.0);
         // vitre vue directement : reflet ajouté à chaque échantillon pour sa part de
         // Fresnel (net, sans grain de tirage) ; le rayon continue derrière la vitre, où
@@ -650,6 +657,23 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
             o = p + ng * ecart;
             d = dir;
         } else {
+            // Sources locales : ombre bornée au segment vers la lampe.
+            for (var k = 0; k < 16; k += 2) {
+                let src = r.sources[k];
+                if src.w <= 0.0 { break; }
+                let rayon = src.xyz - p;
+                let d2 = dot(rayon, rayon);
+                if d2 >= src.w || d2 <= ecart * ecart { continue; }
+                let distance = sqrt(d2);
+                let l = rayon / distance;
+                if dot(n, l) <= 0.0 || dot(ng, l) <= 0.0 { continue; }
+                let obstacle = tracer(p + ng * ecart, l, distance - ecart, true, vec2f(0.0, 0.002));
+                if obstacle.tri == 0xffffffffu {
+                    let attenuation = (1.0 - smoothstep(0.5 * src.w, src.w, d2)) / max(d2, 0.04);
+                    lumiere += debit * albedo * r.sources[k+1].rgb * (dot(n,l) * attenuation / 500.0);
+                    if primaire { lumiere_directe = lumiere; }
+                }
+            }
             // soleil direct, rayon d'ombre vers un point du disque
             if soleil_visible() {
                 let l = cone(r.soleil.xyz, RAYON_SOLEIL);

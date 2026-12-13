@@ -34,7 +34,8 @@ struct Globales {
     // [2] albédo du sol, reflets à l'écran
     ciel: array<vec4f, 3>,
     // xy : position du premier échantillon dans le pixel (copie de la profondeur des faces)
-    echantillon: vec4f,
+    echantillon: vec4f, // z : couches de pelouse, w : navigation
+    sources: array<vec4f, 16>, // position et portée², puis intensité RVB
 }
 
 // Uniformes d'un dessin : matrice, direction de vue, plan de coupe du mode dessin,
