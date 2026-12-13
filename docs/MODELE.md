@@ -232,8 +232,11 @@ type d'élévation. `niveaux` (`nom`, `altitude` en mm) : niveaux d'un nouveau p
 texture `gabarit:textures/<fichier>` désigne une texture livrée avec le logiciel
 (`gabarits/textures`, embarquée). Le gabarit par défaut donne des brins d'herbe de 60 mm et
 la texture de pelouse à « Terre naturelle » et « Pelouse / gazon / herbe », la texture de
-feuilles découpée (masque) à « Feuillage » et une texture à « Écorce » ; la géométrie de rendu d'un végétal, dans un projet sans matériau
-« Feuillage » ou « Écorce », prend le matériau par défaut du code de ce nom. Un matériau déjà enregistré dans un projet garde son apparence.
+feuilles de chêne découpée (masque, relief) à « Feuillage », de rameaux de conifère à
+« Aiguilles » et d'écorce de chêne (couleur, normales, relief, occlusion) à « Écorce » ; la
+géométrie de rendu d'un végétal (cartes de feuillage courbes, presque horizontales ou
+verticales, branches et rameaux), dans un projet sans matériau « Feuillage », « Aiguilles »
+(conifères) ou « Écorce », prend le matériau par défaut du code de ce nom. Un matériau déjà enregistré dans un projet garde son apparence.
 La porte intérieure du gabarit montre en plan le vantail ouvert (contour sans fond) et son
 débattement en pointillés (segment de polyligne courbe, type `trait-pointilles`) ; le
 vantail fermé et la quincaillerie sont cachés en plan (`visibilite.plan`). `motifs` : motifs de hachures proposés (Diagonales serrées,

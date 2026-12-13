@@ -278,8 +278,10 @@ dans le style Réaliste (branches et plans de feuillage, matériaux « Feuillage
 
 Texture de pelouse de l'îlot (`samples/ilot_demo/textures/herbe_*.jpg`) et du gabarit
 (`gabarits/textures/herbe_*.jpg`, réencodée en 1024 px) : « Grass004 »
-d'[ambientCG](https://ambientcg.com), licence CC0. Feuilles et écorce : textures procédurales
-(`tools/projet_demo_ilot.py`).
+d'[ambientCG](https://ambientcg.com), licence CC0. Feuilles, rameaux et écorce du gabarit
+(`gabarits/textures/feuilles*`, `aiguilles*`, `ecorce*`) : composés à partir de « LeafSet016 »
+(chêne), « LeafSet019 » (conifère) et « Bark012 » (écorce de chêne) d'ambientCG, licence CC0.
+Feuilles et écorce de l'îlot : textures procédurales (`tools/projet_demo_ilot.py`).
 
 **Apparence avancée** : anti-répétition par texture, parallaxe sur la carte de relief
 (profondeur en mm), herbe en volume (hauteur des brins) dans le style Réaliste.

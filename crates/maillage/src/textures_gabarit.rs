@@ -8,10 +8,16 @@ const TEXTURES: &[(&str, &[u8])] = &[
     ("herbe_nor_gl.jpg", include_bytes!("../../../gabarits/textures/herbe_nor_gl.jpg")),
     ("herbe_disp.jpg", include_bytes!("../../../gabarits/textures/herbe_disp.jpg")),
     ("herbe_ao.jpg", include_bytes!("../../../gabarits/textures/herbe_ao.jpg")),
-    ("feuilles.png", include_bytes!("../../../gabarits/textures/feuilles.png")),
+    ("feuilles.jpg", include_bytes!("../../../gabarits/textures/feuilles.jpg")),
     ("feuilles_masque.png", include_bytes!("../../../gabarits/textures/feuilles_masque.png")),
-    ("ecorce.png", include_bytes!("../../../gabarits/textures/ecorce.png")),
-    ("ecorce_relief.png", include_bytes!("../../../gabarits/textures/ecorce_relief.png")),
+    ("feuilles_relief.jpg", include_bytes!("../../../gabarits/textures/feuilles_relief.jpg")),
+    ("aiguilles.jpg", include_bytes!("../../../gabarits/textures/aiguilles.jpg")),
+    ("aiguilles_masque.png", include_bytes!("../../../gabarits/textures/aiguilles_masque.png")),
+    ("aiguilles_relief.jpg", include_bytes!("../../../gabarits/textures/aiguilles_relief.jpg")),
+    ("ecorce.jpg", include_bytes!("../../../gabarits/textures/ecorce.jpg")),
+    ("ecorce_normale.jpg", include_bytes!("../../../gabarits/textures/ecorce_normale.jpg")),
+    ("ecorce_relief.jpg", include_bytes!("../../../gabarits/textures/ecorce_relief.jpg")),
+    ("ecorce_ao.jpg", include_bytes!("../../../gabarits/textures/ecorce_ao.jpg")),
 ];
 
 /// Fichier d'une texture du gabarit (`gabarit:textures/herbe_diff.jpg`), écrit au besoin ;

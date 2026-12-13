@@ -332,11 +332,11 @@ pub fn depuis_natif_verifie(projet: &Projet, path: &Path) -> Result<Scene, Strin
         }).collect();
         let (mut rendu, mut motifs) = (Vec::new(), Vec::new());
         if let Some(r) = remplacement {
-            use modele::elements::generateur_vegetal::{MATERIAU_ECORCE, MATERIAU_FEUILLAGE};
+            use modele::elements::generateur_vegetal::MATERIAU_ECORCE;
             // géométrie graphique : style Graphique seulement (4ᵉ octet du motif : 1)
             rendu = vec![None; parts.len()];
             motifs = vec![Some([0, 0, 0, 1]); parts.len()];
-            for (nom, tris) in [(MATERIAU_ECORCE, r.bois), (MATERIAU_FEUILLAGE, r.feuillage)] {
+            for (nom, tris) in [(MATERIAU_ECORCE, r.bois), (r.materiau_feuillage, r.feuillage)] {
                 let m = projet.materiau(nom).cloned().unwrap_or_else(|| projet.materiau_par_defaut(nom));
                 let [cr, cg, cb] = m.couleur.map(|x| x as f32 / 255.0);
                 let couleur = opacite(Some(&m), [cr, cg, cb, 1.0]);
